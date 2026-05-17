@@ -2,7 +2,7 @@ use barsmith_target_kit::{PairwiseRule, TargetFeatureSpec};
 
 pub const BOOLEAN_NOTE: &str = "Example candle-pattern feature for atr_tp_atr_stop";
 pub const CONTINUOUS_NOTE: &str =
-    "Example numeric feature for atr_tp_atr_stop; thresholds come from the target range file";
+    "Example numeric feature for atr_tp_atr_stop; thresholds come from feature_policy.json";
 
 pub const BOOLEAN_FEATURES: &[&str] = &[
     "is_hammer",

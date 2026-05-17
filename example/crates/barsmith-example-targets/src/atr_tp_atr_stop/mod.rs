@@ -12,13 +12,13 @@ pub mod features;
 pub const ID: &str = "atr_tp_atr_stop";
 pub const SUPPORTS_BOTH_CANONICAL: bool = false;
 pub const DEFAULT_STOP_DISTANCE_COLUMN: Option<&str> = Some("atr_tp_atr_stop_risk");
-pub const FEATURE_RANGES_JSON: &str = include_str!("feature_ranges.json");
+pub const FEATURE_POLICY_JSON: &str = include_str!("feature_policy.json");
 
 pub const METADATA: TargetMetadata = TargetMetadata::new(
     ID,
     SUPPORTS_BOTH_CANONICAL,
     DEFAULT_STOP_DISTANCE_COLUMN,
-    FEATURE_RANGES_JSON,
+    FEATURE_POLICY_JSON,
     features::FEATURE_SPEC,
     DEMO_FEATURE_BLOCKS,
     attach,

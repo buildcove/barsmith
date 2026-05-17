@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "kind": "barsmith_feature_policy",
+  "target": "atr_tp_atr_stop",
+  "features": {
+    "9ema": {
+      "kind": "numeric",
+      "description": "9-period exponential moving average",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "20ema": {
+      "kind": "numeric",
+      "description": "20-period exponential moving average",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "50ema": {
+      "kind": "numeric",
+      "description": "50-period exponential moving average",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "200sma": {
+      "kind": "numeric",
+      "description": "200-period simple moving average",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "price_vs_9ema_dev": {
+      "kind": "numeric",
+      "description": "Close deviation from 9 EMA",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "price_vs_200sma_dev": {
+      "kind": "numeric",
+      "description": "Close deviation from 200 SMA",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "9ema_to_200sma": {
+      "kind": "numeric",
+      "description": "9 EMA deviation from 200 SMA",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "rsi_7": {
+      "kind": "numeric",
+      "description": "7-period RSI",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "rsi_14": {
+      "kind": "numeric",
+      "description": "14-period RSI",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "rsi_21": {
+      "kind": "numeric",
+      "description": "21-period RSI",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">=",
+          "<="
+        ]
+      }
+    },
+    "is_hammer": {
+      "kind": "boolean",
+      "description": "Hammer candle pattern"
+    },
+    "is_shooting_star": {
+      "kind": "boolean",
+      "description": "Shooting-star candle pattern"
+    },
+    "bullish_engulfing": {
+      "kind": "boolean",
+      "description": "Bullish engulfing candle pattern"
+    },
+    "bearish_engulfing": {
+      "kind": "boolean",
+      "description": "Bearish engulfing candle pattern"
+    }
+  }
+}

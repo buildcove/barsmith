@@ -7,7 +7,7 @@ column is `atr_tp_atr_stop_exit_i`.
 
 ## Resume Is Rejected
 
-Use a new `--run-id` when the CSV, target behavior, feature ranges, sizing, or
+Use a new `--run-id` when the CSV, target behavior, feature policy, sizing, or
 filter settings changed. Use `--force` only when you intentionally replace an
 old run folder.
 

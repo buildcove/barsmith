@@ -14,7 +14,7 @@ private-companion/
         features/
         <target-id>/
           features.rs
-          feature_ranges.json
+          feature_policy.json
           mod.rs
         lib.rs
     private-data/

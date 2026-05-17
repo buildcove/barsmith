@@ -7,7 +7,10 @@ use polars::prelude::*;
 use tracing::{info, warn};
 
 use super::FeatureEngineer;
-use super::hashing::{sha256_dataframe_as_csv, sha256_file};
+use super::hashing::{
+    sha256_dataframe_as_canonical_columns, sha256_dataframe_as_csv,
+    sha256_existing_csv_canonical_columns, sha256_file,
+};
 use crate::targets::registry::{PUBLIC_TARGET_REGISTRY, TargetRegistry};
 
 pub struct PrepareDatasetOptions {
@@ -58,16 +61,33 @@ pub fn prepare_dataset_with_options_and_registry(
         let old_hash = sha256_file(&output_path)?;
         let new_hash = sha256_dataframe_as_csv(engineer.data_frame_mut())?;
         if old_hash != new_hash {
+            let old_canonical_hash = sha256_existing_csv_canonical_columns(&output_path)?;
+            let new_canonical_hash =
+                sha256_dataframe_as_canonical_columns(engineer.data_frame_mut())?;
+            if old_canonical_hash == new_canonical_hash {
+                info!(
+                    existing_hash = %old_hash,
+                    new_hash = %new_hash,
+                    canonical_hash = %old_canonical_hash,
+                    path = %output_path.display(),
+                    "Prepared dataset columns changed order but values match; reusing existing barsmith_prepared.csv"
+                );
+                return Ok(output_path);
+            }
             if !options.ack_new_df {
                 return Err(anyhow!(
                     "Existing barsmith_prepared.csv differs from newly engineered dataframe.\n\
                      path: {}\n\
                      existing sha256: {}\n\
                      new sha256: {}\n\
+                     existing canonical-column sha256: {}\n\
+                     new canonical-column sha256: {}\n\
                      Rerun with --ack-new-df to overwrite and continue, or choose a fresh --run-id to preserve prior results.",
                     output_path.display(),
                     old_hash,
-                    new_hash
+                    new_hash,
+                    old_canonical_hash,
+                    new_canonical_hash
                 ));
             }
             warn!(

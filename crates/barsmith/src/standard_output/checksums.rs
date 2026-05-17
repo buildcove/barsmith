@@ -6,6 +6,7 @@ use barsmith_core::protocol::{
     sha256_bytes as protocol_sha256_bytes, sha256_file as protocol_sha256_file,
     sha256_text as protocol_sha256_text,
 };
+use barsmith_core::run_policy::RUN_POLICY_DIR;
 
 use super::StandardOutputPlan;
 
@@ -19,6 +20,7 @@ pub(super) fn write_forward_checksums(
         plan.output_dir.join("run_manifest.json"),
         plan.output_dir.join("reports").join("summary.md"),
     ];
+    paths.extend(policy_files(plan)?);
     if plan.checksum_artifacts {
         paths.extend(
             written_files
@@ -39,6 +41,7 @@ pub(super) fn write_checksums(plan: &StandardOutputPlan) -> Result<PathBuf> {
         plan.output_dir.join("run_manifest.json"),
         plan.output_dir.join("reports").join("summary.md"),
     ];
+    paths.extend(policy_files(plan)?);
     if plan.checksum_artifacts {
         paths.push(plan.output_dir.join("cumulative.duckdb"));
         paths.push(plan.output_dir.join("barsmith.log"));
@@ -61,6 +64,28 @@ pub(super) fn write_checksums(plan: &StandardOutputPlan) -> Result<PathBuf> {
     }
 
     write_checksum_file(plan, paths)
+}
+
+fn policy_files(plan: &StandardOutputPlan) -> Result<Vec<PathBuf>> {
+    let dir = plan.output_dir.join(RUN_POLICY_DIR);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| extension == "json")
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn write_checksum_file(plan: &StandardOutputPlan, paths: Vec<PathBuf>) -> Result<PathBuf> {

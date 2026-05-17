@@ -5,7 +5,7 @@ target logic into the Barsmith framework.
 
 - `crates/barsmith-example` is a thin CLI wrapper. It calls
   `barsmith::run_with_registry(...)` with the example registry.
-- `crates/barsmith-example-targets` owns target-specific code, feature ranges,
+- `crates/barsmith-example-targets` owns target-specific code, feature policy,
   and the target registry.
 - `atr_tp_atr_stop` is intentionally implemented here instead of inside the
   framework crates. New targets should follow the same shape.

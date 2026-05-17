@@ -16,6 +16,7 @@ use crate::config::{Config, Direction};
 use crate::run_identity::{
     RUN_MANIFEST_FILE, config_run_identity_hash, validate_or_write_run_manifest,
 };
+use crate::run_policy::formula_references_any_feature;
 use crate::stats::StatSummary;
 
 #[derive(Debug, Clone)]
@@ -196,6 +197,12 @@ pub fn query_result_store(query: &ResultQuery) -> Result<Vec<ResultRow>> {
     ]
     .join(",\n            ");
 
+    let active_policy = crate::run_policy::load_active_run_policies(&query.output_dir)?;
+    let excluded_features = active_policy
+        .as_ref()
+        .map(|policy| policy.excluded_feature_set())
+        .unwrap_or_default();
+
     let sql_base = format!(
         "
         SELECT
@@ -211,82 +218,113 @@ pub fn query_result_store(query: &ResultQuery) -> Result<Vec<ResultRow>> {
     let order_expression = query.rank_by.order_expression();
     let (sql, min_calmar) = match query.min_calmar {
         Some(min_calmar) => (
-            format!("{sql_base} AND calmar_ratio >= ? ORDER BY {order_expression} DESC LIMIT ?"),
+            format!(
+                "{sql_base} AND calmar_ratio >= ? ORDER BY {order_expression} DESC LIMIT ? OFFSET ?"
+            ),
             Some(min_calmar),
         ),
         None => (
-            format!("{sql_base} ORDER BY {order_expression} DESC LIMIT ?"),
+            format!("{sql_base} ORDER BY {order_expression} DESC LIMIT ? OFFSET ?"),
             None,
         ),
     };
 
-    let mut stmt = conn.prepare(&sql)?;
-    let mut rows = if let Some(min_calmar) = min_calmar {
-        stmt.query(params![
-            query.min_sample_size as i64,
-            query.min_win_rate,
-            query.max_drawdown,
-            query.direction,
-            query.target,
-            min_calmar,
-            query.limit as i64,
-        ])?
+    let chunk_limit = if excluded_features.is_empty() {
+        query.limit.max(1)
     } else {
-        stmt.query(params![
-            query.min_sample_size as i64,
-            query.min_win_rate,
-            query.max_drawdown,
-            query.direction,
-            query.target,
-            query.limit as i64,
-        ])?
+        query.limit.saturating_mul(4).max(1_000)
     };
-
     let mut out = Vec::new();
-    while let Some(row) = rows.next()? {
-        out.push(ResultRow {
-            direction: row.get(0)?,
-            target: row.get(1)?,
-            combination: row.get(2)?,
-            resume_offset: row.get::<_, i64>(3)? as u64,
-            depth: row.get::<_, i64>(4)? as u32,
-            mask_hits: row.get::<_, i64>(5)? as u64,
-            total_bars: row.get::<_, i64>(6)? as u64,
-            profitable_bars: row.get::<_, i64>(7)? as u64,
-            win_rate: row.get(8)?,
-            label_hit_rate: row.get(9).unwrap_or(0.0),
-            label_hits: row.get::<_, i64>(10).unwrap_or(0) as u64,
-            label_misses: row.get::<_, i64>(11).unwrap_or(0) as u64,
-            expectancy: row.get(12)?,
-            total_return: row.get(13)?,
-            max_drawdown: row.get(14)?,
-            profit_factor: row.get(15)?,
-            calmar_ratio: row.get(16)?,
-            win_loss_ratio: 0.0,
-            ulcer_index: 0.0,
-            pain_ratio: 0.0,
-            max_consecutive_wins: 0,
-            max_consecutive_losses: 0,
-            avg_winning_rr: 0.0,
-            avg_win_streak: 0.0,
-            avg_loss_streak: 0.0,
-            median_rr: 0.0,
-            avg_losing_rr: 0.0,
-            p05_rr: 0.0,
-            p95_rr: 0.0,
-            largest_win: 0.0,
-            largest_loss: 0.0,
-            final_capital: 0.0,
-            total_return_pct: 0.0,
-            cagr_pct: 0.0,
-            max_drawdown_pct_equity: 0.0,
-            calmar_equity: 0.0,
-            sharpe_equity: 0.0,
-            sortino_equity: 0.0,
-        });
+    let mut offset = 0usize;
+    while out.len() < query.limit {
+        let mut stmt = conn.prepare(&sql)?;
+        let mut rows = if let Some(min_calmar) = min_calmar {
+            stmt.query(params![
+                query.min_sample_size as i64,
+                query.min_win_rate,
+                query.max_drawdown,
+                query.direction,
+                query.target,
+                min_calmar,
+                chunk_limit as i64,
+                offset as i64,
+            ])?
+        } else {
+            stmt.query(params![
+                query.min_sample_size as i64,
+                query.min_win_rate,
+                query.max_drawdown,
+                query.direction,
+                query.target,
+                chunk_limit as i64,
+                offset as i64,
+            ])?
+        };
+
+        let mut fetched = 0usize;
+        while let Some(row) = rows.next()? {
+            fetched += 1;
+            let result = row_to_result_row(row)?;
+            if excluded_features.is_empty()
+                || !formula_references_any_feature(&result.combination, &excluded_features)
+            {
+                out.push(result);
+                if out.len() >= query.limit {
+                    break;
+                }
+            }
+        }
+
+        if fetched < chunk_limit || excluded_features.is_empty() {
+            break;
+        }
+        offset = offset.saturating_add(chunk_limit);
     }
 
     Ok(out)
+}
+
+fn row_to_result_row(row: &duckdb::Row<'_>) -> duckdb::Result<ResultRow> {
+    Ok(ResultRow {
+        direction: row.get(0)?,
+        target: row.get(1)?,
+        combination: row.get(2)?,
+        resume_offset: row.get::<_, i64>(3)? as u64,
+        depth: row.get::<_, i64>(4)? as u32,
+        mask_hits: row.get::<_, i64>(5)? as u64,
+        total_bars: row.get::<_, i64>(6)? as u64,
+        profitable_bars: row.get::<_, i64>(7)? as u64,
+        win_rate: row.get(8)?,
+        label_hit_rate: row.get(9).unwrap_or(0.0),
+        label_hits: row.get::<_, i64>(10).unwrap_or(0) as u64,
+        label_misses: row.get::<_, i64>(11).unwrap_or(0) as u64,
+        expectancy: row.get(12)?,
+        total_return: row.get(13)?,
+        max_drawdown: row.get(14)?,
+        profit_factor: row.get(15)?,
+        calmar_ratio: row.get(16)?,
+        win_loss_ratio: 0.0,
+        ulcer_index: 0.0,
+        pain_ratio: 0.0,
+        max_consecutive_wins: 0,
+        max_consecutive_losses: 0,
+        avg_winning_rr: 0.0,
+        avg_win_streak: 0.0,
+        avg_loss_streak: 0.0,
+        median_rr: 0.0,
+        avg_losing_rr: 0.0,
+        p05_rr: 0.0,
+        p95_rr: 0.0,
+        largest_win: 0.0,
+        largest_loss: 0.0,
+        final_capital: 0.0,
+        total_return_pct: 0.0,
+        cagr_pct: 0.0,
+        max_drawdown_pct_equity: 0.0,
+        calmar_equity: 0.0,
+        sharpe_equity: 0.0,
+        sortino_equity: 0.0,
+    })
 }
 
 fn describe_result_columns(conn: &Connection) -> Result<HashSet<String>> {
@@ -393,7 +431,7 @@ impl CumulativeStore {
         let csv_hash = csv_fingerprint(csv_path)?;
         let run_identity_hash = config_run_identity_hash(config, &csv_hash)?;
         let has_existing_state = has_existing_run_state(&results_dir, &duckdb_path)?;
-        validate_or_write_run_manifest(
+        let effective_run_identity_hash = validate_or_write_run_manifest(
             &config.output_dir,
             config.force_recompute,
             has_existing_state,
@@ -448,7 +486,7 @@ impl CumulativeStore {
         let resume_offset = if config.force_recompute {
             0
         } else {
-            query_resume_offset(&conn, &run_identity_hash, &csv_hash)?
+            query_resume_offset(&conn, &effective_run_identity_hash, &csv_hash)?
         };
 
         let batch_counter = if config.force_recompute {
@@ -460,7 +498,7 @@ impl CumulativeStore {
         let store = Self {
             results_dir: results_dir.clone(),
             duckdb_conn: conn,
-            run_identity_hash,
+            run_identity_hash: effective_run_identity_hash,
             csv_hash,
             direction: format_direction(config.direction),
             target: config.target.clone(),

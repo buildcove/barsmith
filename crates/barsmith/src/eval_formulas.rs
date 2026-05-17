@@ -324,12 +324,12 @@ fn validate_formula_feature_policy(
     target: &str,
     formulas: &[RankedFormula],
 ) -> Result<()> {
-    let banned_features = registry.banned_formula_features(target);
+    let banned_features = registry.banned_formula_feature_names(target);
     if banned_features.is_empty() {
         return Ok(());
     }
 
-    let offenders = find_banned_formula_references(formulas, banned_features);
+    let offenders = find_banned_formula_references(formulas, &banned_features);
     if offenders.is_empty() {
         return Ok(());
     }
@@ -375,7 +375,7 @@ fn validate_formula_manifest_feature_policy(
     target: &str,
     manifest: Option<&FormulaExportManifest>,
 ) -> Result<()> {
-    let banned_features = registry.banned_formula_features(target);
+    let banned_features = registry.banned_formula_feature_names(target);
     if banned_features.is_empty() {
         return Ok(());
     }
@@ -383,7 +383,7 @@ fn validate_formula_manifest_feature_policy(
         return Ok(());
     };
 
-    let mut expected = banned_features.to_vec();
+    let mut expected = banned_features;
     expected.sort_unstable();
     let mut actual = manifest
         .target_banned_formula_features
@@ -425,21 +425,21 @@ struct BannedFormulaReference<'a> {
 
 fn find_banned_formula_references<'a>(
     formulas: &'a [RankedFormula],
-    banned_features: &'static [&'static str],
+    banned_features: &'a [String],
 ) -> Vec<BannedFormulaReference<'a>> {
     let mut offenders = Vec::new();
     for formula in formulas {
         for clause in &formula.clauses {
-            for &feature in banned_features {
-                if clause.left == feature
+            for feature in banned_features {
+                if clause.left == feature.as_str()
                     || clause
                         .right
                         .as_deref()
-                        .is_some_and(|right| right == feature)
+                        .is_some_and(|right| right == feature.as_str())
                 {
                     offenders.push(BannedFormulaReference {
                         rank: formula.rank,
-                        feature,
+                        feature: feature.as_str(),
                         expression: formula.expression.as_str(),
                     });
                 }

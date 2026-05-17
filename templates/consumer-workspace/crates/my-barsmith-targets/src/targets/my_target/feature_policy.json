@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "kind": "barsmith_feature_policy",
+  "target": "my_target",
+  "features": {
+    "user_gap_from_prev_close_pct": {
+      "kind": "numeric",
+      "description": "Gap from the prior close as a fraction of prior close",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">"
+        ]
+      }
+    },
+    "close": {
+      "kind": "numeric",
+      "description": "Close price anchor for template pairwise examples",
+      "search": {
+        "min": "auto",
+        "max": "auto",
+        "increment": "auto",
+        "operators": [
+          ">"
+        ]
+      }
+    },
+    "user_large_gap_up": {
+      "kind": "boolean",
+      "description": "Custom boolean feature owned by the template target"
+    }
+  }
+}

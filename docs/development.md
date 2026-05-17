@@ -27,7 +27,7 @@ Use the default `git` source mode on committed release candidates.
 
 - Keep comments human and useful; remove comments that repeat the code.
 - Keep hot paths allocation-aware and benchmarked.
-- Prefer target-owned feature ranges.
+- Prefer target-owned `feature_policy.json` files.
 - Keep indicator and feature logic in the wrapper target crate that owns it.
 - Keep target-kit reusable, target-agnostic, and free of trading indicators.
 - Keep concrete public examples under `example/`.

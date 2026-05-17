@@ -227,11 +227,7 @@ fn build_formula_export_manifest(
             formulas_sha256: sha256_file(formulas_path)?,
             protocol_sha256: protocol.map(ResearchProtocol::hash).transpose()?,
             banned_formula_policy_version: BANNED_FORMULA_POLICY_VERSION,
-            target_banned_formula_features: registry
-                .banned_formula_features(&query.target)
-                .iter()
-                .map(|feature| (*feature).to_string())
-                .collect(),
+            target_banned_formula_features: registry.banned_formula_feature_names(&query.target),
         },
     ))
 }

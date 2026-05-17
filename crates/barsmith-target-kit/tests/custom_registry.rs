@@ -13,35 +13,36 @@ use polars_io::prelude::CsvReadOptions;
 use tempfile::tempdir;
 
 const EXTENSION_TARGET_ID: &str = "extension_probe";
-const EXTENSION_FEATURE_RANGES: &str = r#"
+const EXTENSION_FEATURE_POLICY: &str = r#"
 {
-  "close": {
-    "min": "auto",
-    "max": "auto",
-    "increment": "auto",
-    "operators": [">"],
-    "description": "Smoke-test close threshold for extension registries"
-  },
-  "user_gap_from_prev_close_pct": {
-    "min": "auto",
-    "max": "auto",
-    "increment": "auto",
-    "operators": [">"],
-    "description": "Custom numeric feature owned by the extension target"
-  },
-  "extension_probe": {
-    "min": 0,
-    "max": 1,
-    "increment": 1,
-    "operators": [">"],
-    "description": "Target output that must never enter the feature catalog"
-  },
-  "rr_extension_probe": {
-    "min": -1,
-    "max": 1,
-    "increment": 1,
-    "operators": [">"],
-    "description": "RR output that must never enter the feature catalog"
+  "schema_version": 1,
+  "kind": "barsmith_feature_policy",
+  "target": "extension_probe",
+  "features": {
+    "user_large_gap_up": {
+      "kind": "boolean",
+      "description": "Custom boolean feature owned by the extension target"
+    },
+    "close": {
+      "kind": "numeric",
+      "description": "Smoke-test close threshold for extension registries",
+      "search": { "min": "auto", "max": "auto", "increment": "auto", "operators": [">"] }
+    },
+    "user_gap_from_prev_close_pct": {
+      "kind": "numeric",
+      "description": "Custom numeric feature owned by the extension target",
+      "search": { "min": "auto", "max": "auto", "increment": "auto", "operators": [">"] }
+    },
+    "extension_probe": {
+      "kind": "numeric",
+      "description": "Target output that must never enter the feature catalog",
+      "search": { "min": 0, "max": 1, "increment": 1, "operators": [">"] }
+    },
+    "rr_extension_probe": {
+      "kind": "numeric",
+      "description": "RR output that must never enter the feature catalog",
+      "search": { "min": -1, "max": 1, "increment": 1, "operators": [">"] }
+    }
   }
 }
 "#;
@@ -67,7 +68,7 @@ static EXTENSION_TARGETS: [TargetMetadata; 1] = [TargetMetadata::new(
     EXTENSION_TARGET_ID,
     true,
     None,
-    EXTENSION_FEATURE_RANGES,
+    EXTENSION_FEATURE_POLICY,
     EXTENSION_FEATURE_SPEC,
     EXTENSION_FEATURE_BLOCKS,
     attach_extension_probe,

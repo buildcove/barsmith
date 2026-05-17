@@ -12,7 +12,7 @@ crates/
 
 example/
   crates/barsmith-example/          # sample CLI wrapper
-  crates/barsmith-example-targets/  # sample target registry and feature ranges
+  crates/barsmith-example-targets/  # sample target registry and feature policy
 ```
 
 ## Boundaries

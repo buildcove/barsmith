@@ -1,28 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::path::Path;
 
+use crate::feature_policy::{EnabledNumericFeature, FeaturePolicy};
 #[cfg(test)]
 use crate::targets::registry::PUBLIC_TARGET_REGISTRY;
 use crate::targets::registry::{TargetFeatureSpec, TargetRegistry};
-use anyhow::{Context, Result, anyhow};
+#[cfg(test)]
+use anyhow::Context;
+use anyhow::{Result, anyhow};
 use barsmith_core::feature::{ComparisonOperator, ComparisonSpec, FeatureDescriptor};
 use polars::prelude::*;
 #[cfg(test)]
 use polars_io::prelude::CsvReadOptions;
-use serde::Deserialize;
 use tracing::info;
-
-#[derive(Debug, Deserialize)]
-struct RawRangeConfig {
-    #[serde(default)]
-    enabled: Option<bool>,
-    min: serde_json::Value,
-    max: serde_json::Value,
-    increment: serde_json::Value,
-    operators: Vec<String>,
-    description: String,
-}
 
 pub struct ThresholdCatalog {
     pub descriptors: Vec<FeatureDescriptor>,
@@ -35,38 +26,40 @@ pub fn generate_threshold_catalog_from_frame_with_registry(
     target: &str,
     registry: TargetRegistry,
     feature_spec: TargetFeatureSpec,
+    enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
-    let ranges_json = registry
-        .feature_ranges_json(target)
-        .ok_or_else(|| anyhow!("unsupported target '{target}' while loading feature ranges"))?;
-    generate_threshold_catalog_from_frame_and_ranges_json(
+    let policy = registry.feature_policy(target)?;
+    generate_threshold_catalog_from_frame_and_policy(
         df,
         dataset_label,
-        ranges_json,
+        &policy,
         registry,
         feature_spec,
+        enumeration_compat_features,
     )
 }
 
 #[cfg(test)]
-fn generate_threshold_catalog_from_ranges_json(
+fn generate_threshold_catalog_from_policy_json(
     dataset_path: &Path,
-    ranges_json: &str,
+    policy_json: &str,
 ) -> Result<ThresholdCatalog> {
-    generate_threshold_catalog_from_ranges_json_with_registry(
+    generate_threshold_catalog_from_policy_json_with_registry(
         dataset_path,
-        ranges_json,
+        policy_json,
         PUBLIC_TARGET_REGISTRY,
         TargetFeatureSpec::new("", "", &[], &[], &[], &[], &[]),
+        &BTreeSet::new(),
     )
 }
 
 #[cfg(test)]
-fn generate_threshold_catalog_from_ranges_json_with_registry(
+fn generate_threshold_catalog_from_policy_json_with_registry(
     dataset_path: &Path,
-    ranges_json: &str,
+    policy_json: &str,
     registry: TargetRegistry,
     feature_spec: TargetFeatureSpec,
+    enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
     let dataset_display = dataset_path.display().to_string();
     let df = CsvReadOptions::default()
@@ -77,25 +70,28 @@ fn generate_threshold_catalog_from_ranges_json_with_registry(
         .finish()
         .context("unable to read engineered dataset for threshold generation")?;
 
-    generate_threshold_catalog_from_frame_and_ranges_json(
+    let policy = FeaturePolicy::parse(policy_json, "sample_target")?;
+    generate_threshold_catalog_from_frame_and_policy(
         &df,
         &dataset_display,
-        ranges_json,
+        &policy,
         registry,
         feature_spec,
+        enumeration_compat_features,
     )
 }
 
-fn generate_threshold_catalog_from_frame_and_ranges_json(
+fn generate_threshold_catalog_from_frame_and_policy(
     df: &DataFrame,
     dataset_display: &str,
-    ranges_json: &str,
+    policy: &FeaturePolicy,
     registry: TargetRegistry,
     feature_spec: TargetFeatureSpec,
+    enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
-    let ranges = parse_feature_ranges_json(ranges_json)?;
+    let numeric_features = policy.enabled_numeric_features(enumeration_compat_features)?;
 
-    audit_feature_ranges_vs_continuous(&ranges, registry, feature_spec);
+    audit_feature_policy_vs_continuous(policy, &numeric_features, registry, feature_spec);
     info!(
         dataset = %dataset_display,
         rows = df.height(),
@@ -115,14 +111,11 @@ fn generate_threshold_catalog_from_frame_and_ranges_json(
     }
     let mut summaries: Vec<ThresholdSummary> = Vec::new();
 
-    for (feature, config) in ranges.iter() {
-        if config.enabled == Some(false) {
+    for config in numeric_features.iter() {
+        if registry.is_target_output_column(&config.name) {
             continue;
         }
-        if registry.is_target_output_column(feature) {
-            continue;
-        }
-        let Ok(series) = df.column(feature) else {
+        let Ok(series) = df.column(&config.name) else {
             continue;
         };
         let Ok(values) = series.f64() else {
@@ -168,7 +161,7 @@ fn generate_threshold_catalog_from_frame_and_ranges_json(
             for threshold in thresholds {
                 let descriptor_name = format!(
                     "{}{}{}",
-                    feature,
+                    config.name,
                     operator,
                     format_threshold_value(threshold)
                 );
@@ -182,7 +175,7 @@ fn generate_threshold_catalog_from_frame_and_ranges_json(
                 descriptors.push(descriptor);
                 specs.insert(
                     descriptor_name,
-                    ComparisonSpec::threshold(feature, cmp_operator, threshold),
+                    ComparisonSpec::threshold(&config.name, cmp_operator, threshold),
                 );
                 feature_threshold_count += 1;
             }
@@ -190,7 +183,7 @@ fn generate_threshold_catalog_from_frame_and_ranges_json(
 
         if feature_threshold_count > 0 {
             summaries.push(ThresholdSummary {
-                feature: feature.clone(),
+                feature: config.name.clone(),
                 count: feature_threshold_count,
                 data_min,
                 data_max,
@@ -264,33 +257,31 @@ fn generate_threshold_catalog_from_frame_and_ranges_json(
     Ok(ThresholdCatalog { descriptors, specs })
 }
 
-/// Emit non-fatal warnings when feature_ranges.json and CONTINUOUS_FEATURES
+/// Emit non-fatal warnings when feature_policy.json and CONTINUOUS_FEATURES
 /// drift out of sync. This helps catch catalog skew during normal Rust runs.
-fn audit_feature_ranges_vs_continuous(
-    ranges: &HashMap<String, RawRangeConfig>,
+fn audit_feature_policy_vs_continuous(
+    policy: &FeaturePolicy,
+    numeric_features: &[EnabledNumericFeature],
     registry: TargetRegistry,
     feature_spec: TargetFeatureSpec,
 ) {
-    let mut disabled: Vec<&str> = ranges
-        .iter()
-        .filter_map(|(name, cfg)| (cfg.enabled == Some(false)).then_some(name.as_str()))
-        .collect();
-    disabled.sort_unstable();
+    let disabled = policy.hard_disabled_features();
 
-    let mut target_outputs: Vec<&str> = ranges
+    let mut target_outputs: Vec<&str> = policy
+        .features
         .keys()
-        .map(String::as_str)
+        .map(|name| name.as_str())
         .filter(|name| registry.is_target_output_column(name))
         .collect();
     target_outputs.sort_unstable();
 
-    let json_keys: Vec<&str> = ranges
+    let policy_keys: Vec<&str> = numeric_features
         .iter()
-        .filter_map(|(name, cfg)| (cfg.enabled != Some(false)).then_some(name.as_str()))
+        .map(|feature| feature.name.as_str())
         .collect();
     let continuous: Vec<&str> = feature_spec.continuous_features.to_vec();
 
-    let mut in_json_not_continuous: Vec<&str> = json_keys
+    let mut in_json_not_continuous: Vec<&str> = policy_keys
         .iter()
         .copied()
         .filter(|name| !continuous.contains(name) && !target_outputs.contains(name))
@@ -298,13 +289,13 @@ fn audit_feature_ranges_vs_continuous(
     let mut in_continuous_not_json: Vec<&str> = continuous
         .iter()
         .copied()
-        .filter(|name| !json_keys.contains(name) && !disabled.contains(name))
+        .filter(|name| {
+            !policy_keys.contains(name) && !disabled.iter().any(|disabled| disabled == name)
+        })
         .collect();
 
     if !disabled.is_empty() {
-        info!(
-            "feature_ranges.json entries disabled (no scalar thresholds will be generated for these):"
-        );
+        info!("feature_policy.json entries hard-disabled from default search:");
         for name in &disabled {
             info!("   - {}", name);
         }
@@ -312,7 +303,7 @@ fn audit_feature_ranges_vs_continuous(
 
     if !target_outputs.is_empty() {
         info!(
-            "feature_ranges.json target-output entries ignored (target, RR, exit, eligibility, and risk columns are not research features):"
+            "feature_policy.json target-output entries ignored (target, RR, exit, eligibility, and risk columns are not research features):"
         );
         for name in &target_outputs {
             info!("   - {}", name);
@@ -323,31 +314,27 @@ fn audit_feature_ranges_vs_continuous(
         in_json_not_continuous.sort_unstable();
         in_json_not_continuous.dedup();
         info!(
-            "feature_ranges.json entries missing from CONTINUOUS_FEATURES (these features will have thresholds but are not in the Rust continuous catalog):"
+            "feature_policy.json entries missing from CONTINUOUS_FEATURES (these features will have thresholds but are not in the Rust continuous catalog):"
         );
         for name in &in_json_not_continuous {
             info!("   - {}", name);
         }
-        info!("Add these to the target feature spec or drop them from feature_ranges.json");
+        info!("Add these to the target feature spec or drop them from feature_policy.json");
     }
 
     if !in_continuous_not_json.is_empty() {
         in_continuous_not_json.sort_unstable();
         in_continuous_not_json.dedup();
         info!(
-            "CONTINUOUS_FEATURES entries missing from feature_ranges.json (no scalar thresholds will be generated for these):"
+            "CONTINUOUS_FEATURES entries missing from feature_policy.json (no scalar thresholds will be generated for these):"
         );
         for name in &in_continuous_not_json {
             info!("   - {}", name);
         }
         info!(
-            "Add matching entries to feature_ranges.json if you want these features in feature-vs-constant permutations"
+            "Add matching entries to feature_policy.json if you want these features in feature-vs-constant permutations"
         );
     }
-}
-
-fn parse_feature_ranges_json(ranges_json: &str) -> Result<HashMap<String, RawRangeConfig>> {
-    serde_json::from_str(ranges_json).context("failed to parse feature_ranges.json")
 }
 
 fn resolve_bound(value: &serde_json::Value, auto_value: f64) -> Option<f64> {
@@ -531,8 +518,8 @@ fn format_threshold_value(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        calculate_optimal_increment, generate_threshold_catalog_from_ranges_json,
-        generate_threshold_catalog_from_ranges_json_with_registry,
+        calculate_optimal_increment, generate_threshold_catalog_from_policy_json,
+        generate_threshold_catalog_from_policy_json_with_registry,
     };
     use crate::targets::TargetFrame;
     use crate::targets::registry::{TargetFeatureSpec, TargetMetadata, TargetRegistry};
@@ -576,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_feature_ranges_do_not_generate_thresholds() {
+    fn hard_disabled_features_do_not_generate_thresholds() {
         let tmp_dir = std::env::temp_dir();
         let csv_path: PathBuf = tmp_dir.join(format!(
             "barsmith_thresholds_enabled_test_{}.csv",
@@ -584,14 +571,28 @@ mod tests {
         ));
         fs::write(&csv_path, "a,b\n0.0,0.0\n1.0,1.0\n2.0,2.0\n").expect("failed to write temp csv");
 
-        let ranges_json = r#"
+        let policy_json = r#"
         {
-          "a": { "enabled": false, "min": 0, "max": 2, "increment": 1, "operators": [">"], "description": "a" },
-          "b": { "min": 0, "max": 2, "increment": 1, "operators": [">"], "description": "b" }
+          "schema_version": 1,
+          "kind": "barsmith_feature_policy",
+          "target": "sample_target",
+          "features": {
+            "a": {
+              "kind": "numeric",
+              "description": "a",
+              "disabled_reason": "test hard-disable",
+              "search": { "state": "hard_disabled", "min": 0, "max": 2, "increment": 1, "operators": [">"] }
+            },
+            "b": {
+              "kind": "numeric",
+              "description": "b",
+              "search": { "min": 0, "max": 2, "increment": 1, "operators": [">"] }
+            }
+          }
         }
         "#;
 
-        let catalog = generate_threshold_catalog_from_ranges_json(&csv_path, ranges_json)
+        let catalog = generate_threshold_catalog_from_policy_json(&csv_path, policy_json)
             .expect("failed to generate catalog");
         let names: Vec<String> = catalog.descriptors.iter().map(|d| d.name.clone()).collect();
         assert!(names.iter().all(|n| !n.starts_with("a>")));
@@ -614,18 +615,32 @@ mod tests {
         )
         .expect("failed to write temp csv");
 
-        let ranges_json = r#"
+        let policy_json = r#"
         {
-          "atr_tp_atr_stop_risk": { "min": 0, "max": 1, "increment": 0.25, "operators": [">"], "description": "target risk" },
-          "feature_ok": { "min": 0, "max": 2, "increment": 1, "operators": [">"], "description": "feature" }
+          "schema_version": 1,
+          "kind": "barsmith_feature_policy",
+          "target": "sample_target",
+          "features": {
+            "atr_tp_atr_stop_risk": {
+              "kind": "numeric",
+              "description": "target risk",
+              "search": { "min": 0, "max": 1, "increment": 0.25, "operators": [">"] }
+            },
+            "feature_ok": {
+              "kind": "numeric",
+              "description": "feature",
+              "search": { "min": 0, "max": 2, "increment": 1, "operators": [">"] }
+            }
+          }
         }
         "#;
 
-        let catalog = generate_threshold_catalog_from_ranges_json_with_registry(
+        let catalog = generate_threshold_catalog_from_policy_json_with_registry(
             &csv_path,
-            ranges_json,
+            policy_json,
             test_registry(),
             TEST_FEATURE_SPEC,
+            &std::collections::BTreeSet::new(),
         )
         .expect("failed to generate catalog");
         let names: Vec<String> = catalog.descriptors.iter().map(|d| d.name.clone()).collect();

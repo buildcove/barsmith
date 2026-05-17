@@ -9,7 +9,7 @@ The public repository includes one example registry:
 example/crates/barsmith-example-targets/src/
   lib.rs
   atr_tp_atr_stop/
-    feature_ranges.json
+    feature_policy.json
     features.rs
     mod.rs
 ```
@@ -41,7 +41,7 @@ Each target owns its search surface:
 - boolean feature names
 - continuous feature names
 - feature-pair anchors and pairing rules
-- scalar threshold ranges
+- `feature_policy.json` search states and scalar threshold ranges
 - target output/risk metadata
 - formula-evaluation bans for retired or audit-only features
 
@@ -50,11 +50,26 @@ under `example/`, and private or third-party wrappers own their production
 indicator modules.
 
 If a feature is useful as an internal diagnostic but is not safe for production
-formula selection, omit it from `TargetFeatureSpec` and `feature_ranges.json`.
-If old formula files may still reference it, add it to
-`TargetMetadata::with_banned_formula_features(...)`. `eval-formulas` and
-`select validate` then reject those formulas by default while still allowing
-explicit historical replay with `--allow-banned-formula-features`.
+formula selection, keep it out of `TargetFeatureSpec` and mark it
+`hard_disabled` in `feature_policy.json` if historical resume compatibility
+needs the old threshold settings. Add unsafe historical features to
+`formula_policy: "banned"` or `TargetMetadata::with_banned_formula_features(...)`.
+`eval-formulas` and `select validate` then reject those formulas by default
+while still allowing explicit historical replay with
+`--allow-banned-formula-features`.
+
+`feature_policy.json` is the target-owned source policy. It supports:
+
+- boolean feature exposure;
+- numeric feature threshold ranges;
+- `hard_disabled` source removal for new runs;
+- `formula_policy: "banned"` for historical formulas that must not pass normal
+  validation.
+
+Run-level policy lives under a run artifact at `policies/active.json`. Use it
+only when an existing partial run must preserve an old enumeration offset while
+skipping and filtering an excluded feature. New discovery runs should use the
+source `feature_policy.json` only.
 
 ## Extension Boundary
 
@@ -66,7 +81,7 @@ crates/<wrapper-targets>/
   src/indicators/
   src/features/
   src/<target-id>/
-    feature_ranges.json
+    feature_policy.json
     features.rs
     mod.rs
 ```
@@ -102,13 +117,13 @@ real run artifacts to the public repository.
 ## Target Review Checklist
 
 - Keep the target folder self-contained.
-- Keep feature ranges target-owned.
+- Keep `feature_policy.json` target-owned.
 - Keep indicator kernels in the wrapper target crate unless they are truly
   framework-neutral target helpers.
 - Add tests for NaNs, gap opens, same-bar stop/target touches, cutoff exits,
   direction restrictions, and tick rounding where they apply.
 - Add a pre-window stability test when a searchable feature could be affected
   by rows appended after a cutoff.
-- Hash target feature/range changes through run identity.
+- Hash target feature-policy changes through run identity.
 - Run `scripts/performance_gate.sh` and the target-generation benchmark before
   merging target behavior changes.

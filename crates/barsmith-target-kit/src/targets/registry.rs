@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use anyhow::{Result, anyhow};
 use barsmith_core::config::{Config, Direction, PositionSizingMode};
 
+use crate::feature_policy::FeaturePolicy;
 use crate::targets::{FeatureFrame, TargetFrame};
 
 pub type TargetAttachFn = for<'a> fn(&mut TargetFrame<'a>, &Config) -> Result<()>;
@@ -147,7 +148,7 @@ pub struct TargetMetadata {
     pub id: &'static str,
     pub supports_both_canonical: bool,
     pub default_stop_distance_column: Option<&'static str>,
-    pub feature_ranges_json: &'static str,
+    pub feature_policy_json: &'static str,
     pub feature_spec: TargetFeatureSpec,
     pub feature_blocks: &'static [FeatureBlock],
     pub banned_formula_features: &'static [&'static str],
@@ -159,7 +160,7 @@ impl TargetMetadata {
         id: &'static str,
         supports_both_canonical: bool,
         default_stop_distance_column: Option<&'static str>,
-        feature_ranges_json: &'static str,
+        feature_policy_json: &'static str,
         feature_spec: TargetFeatureSpec,
         feature_blocks: &'static [FeatureBlock],
         attach: TargetAttachFn,
@@ -168,7 +169,7 @@ impl TargetMetadata {
             id,
             supports_both_canonical,
             default_stop_distance_column,
-            feature_ranges_json,
+            feature_policy_json,
             feature_spec,
             feature_blocks,
             banned_formula_features: &[],
@@ -241,15 +242,38 @@ impl TargetRegistry {
             .map(str::to_string)
     }
 
-    pub fn feature_ranges_json(self, target: &str) -> Option<&'static str> {
+    pub fn feature_policy_json(self, target: &str) -> Option<&'static str> {
         self.metadata_for(target)
-            .map(|metadata| metadata.feature_ranges_json)
+            .map(|metadata| metadata.feature_policy_json)
+    }
+
+    pub fn feature_policy(self, target: &str) -> Result<FeaturePolicy> {
+        let json = self
+            .feature_policy_json(target)
+            .ok_or_else(|| anyhow!("unsupported target '{target}' while loading feature policy"))?;
+        FeaturePolicy::parse(json, target)
     }
 
     pub fn banned_formula_features(self, target: &str) -> &'static [&'static str] {
         self.metadata_for(target)
             .map(|metadata| metadata.banned_formula_features)
             .unwrap_or(&[])
+    }
+
+    pub fn banned_formula_feature_names(self, target: &str) -> Vec<String> {
+        let mut features: Vec<String> = self
+            .banned_formula_features(target)
+            .iter()
+            .map(|feature| (*feature).to_string())
+            .collect();
+
+        if let Ok(policy) = self.feature_policy(target) {
+            features.extend(policy.banned_formula_features());
+        }
+
+        features.sort();
+        features.dedup();
+        features
     }
 
     pub fn reject_ambiguous_direction(self, target: &str, direction: Direction) -> Result<()> {
@@ -369,8 +393,8 @@ pub fn inferred_stop_distance_column(target: &str) -> Option<String> {
     PUBLIC_TARGET_REGISTRY.inferred_stop_distance_column(target)
 }
 
-pub fn feature_ranges_json(target: &str) -> Option<&'static str> {
-    PUBLIC_TARGET_REGISTRY.feature_ranges_json(target)
+pub fn feature_policy_json(target: &str) -> Option<&'static str> {
+    PUBLIC_TARGET_REGISTRY.feature_policy_json(target)
 }
 
 pub fn reject_ambiguous_direction(target: &str, direction: Direction) -> Result<()> {

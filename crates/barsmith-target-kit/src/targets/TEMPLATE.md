@@ -8,7 +8,7 @@ Recommended wrapper shape:
 
 - `crates/<wrapper-targets>/src/<target-id>/mod.rs`
 - `crates/<wrapper-targets>/src/<target-id>/features.rs`
-- `crates/<wrapper-targets>/src/<target-id>/feature_ranges.json`
+- `crates/<wrapper-targets>/src/<target-id>/feature_policy.json`
 - `crates/<wrapper-targets>/src/indicators/**` for wrapper-owned indicators
 - `crates/<wrapper-targets>/src/features/**` for wrapper-owned feature blocks
 - `crates/<wrapper-targets>/src/lib.rs` for the static registry
@@ -22,7 +22,7 @@ pub const METADATA: TargetMetadata = TargetMetadata::new(
     ID,
     SUPPORTS_BOTH_CANONICAL,
     DEFAULT_STOP_DISTANCE_COLUMN,
-    FEATURE_RANGES_JSON,
+    FEATURE_POLICY_JSON,
     FEATURE_SPEC,
     FEATURE_BLOCKS,
     attach,

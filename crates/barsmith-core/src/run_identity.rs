@@ -5,6 +5,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tracing::info;
 
 use crate::config::{Config, Direction};
 
@@ -125,7 +126,7 @@ pub(crate) fn validate_or_write_run_manifest(
     config: &Config,
     run_identity_hash: &str,
     csv_hash: &str,
-) -> Result<()> {
+) -> Result<String> {
     let manifest_path = output_dir.join(RUN_MANIFEST_FILE);
     let now = Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string();
     let identity = RunIdentity::from_config(config, csv_hash);
@@ -144,16 +145,27 @@ pub(crate) fn validate_or_write_run_manifest(
             ));
         }
 
-        if existing.run_identity_hash != run_identity_hash {
+        if existing.run_identity_hash != run_identity_hash
+            && !run_identity_is_semantically_compatible(&existing.identity, &identity)?
+        {
             return Err(anyhow!(
                 "{} belongs to a different Barsmith run identity. Run with --force-recompute or choose a fresh --run-id.",
                 manifest_path.display()
             ));
         }
 
+        if existing.run_identity_hash != run_identity_hash {
+            info!(
+                stored_run_identity_hash = %existing.run_identity_hash,
+                current_run_identity_hash = %run_identity_hash,
+                "Existing run manifest uses a legacy identity hash but matches the current identity fields"
+            );
+        }
+
         existing.updated_at = now.clone();
+        let effective_run_identity_hash = existing.run_identity_hash.clone();
         write_run_manifest(&manifest_path, &existing)?;
-        return Ok(());
+        return Ok(effective_run_identity_hash);
     } else {
         now.clone()
     };
@@ -174,7 +186,15 @@ pub(crate) fn validate_or_write_run_manifest(
         updated_at: now,
         identity,
     };
-    write_run_manifest(&manifest_path, &manifest)
+    write_run_manifest(&manifest_path, &manifest)?;
+    Ok(run_identity_hash.to_string())
+}
+
+fn run_identity_is_semantically_compatible(
+    existing: &RunIdentity,
+    current: &RunIdentity,
+) -> Result<bool> {
+    Ok(serde_json::to_value(existing)? == serde_json::to_value(current)?)
 }
 
 fn write_run_manifest(path: &Path, manifest: &RunManifest) -> Result<()> {
@@ -203,6 +223,7 @@ mod tests {
         EvalProfileMode, PositionSizingMode, ReportMetricsMode, StackingMode, StatsDetail,
         StopDistanceUnit,
     };
+    use std::fs;
     use std::path::PathBuf;
 
     fn config_with_stop_distance_column(stop_distance_column: &str) -> Config {
@@ -278,5 +299,45 @@ mod tests {
             raw_atr, realized_risk,
             "raw ATR sizing and realized-risk sizing must not resume into the same run identity"
         );
+    }
+
+    #[test]
+    fn manifest_validation_accepts_legacy_identity_hash_when_fields_match() {
+        let temp_dir = tempfile::tempdir().expect("temp dir");
+        let config = config_with_stop_distance_column("atr");
+        let csv_hash = "raw:legacy-csv";
+        let current_hash = config_run_identity_hash(&config, csv_hash).expect("current identity");
+        let identity = RunIdentity::from_config(&config, csv_hash);
+        let mut identity_json = serde_json::to_value(identity).expect("identity json");
+        identity_json
+            .as_object_mut()
+            .expect("identity object")
+            .remove("input_csv_parse_mode");
+
+        let manifest = serde_json::json!({
+            "schema_version": RUN_MANIFEST_SCHEMA_VERSION,
+            "run_identity_hash": "legacy-run-identity",
+            "csv_hash": csv_hash,
+            "created_at": "2026-05-01T00:00:00.000Z",
+            "updated_at": "2026-05-01T00:00:00.000Z",
+            "identity": identity_json
+        });
+        fs::write(
+            temp_dir.path().join(RUN_MANIFEST_FILE),
+            serde_json::to_vec_pretty(&manifest).expect("manifest bytes"),
+        )
+        .expect("write legacy manifest");
+
+        let effective_hash = validate_or_write_run_manifest(
+            temp_dir.path(),
+            false,
+            true,
+            &config,
+            &current_hash,
+            csv_hash,
+        )
+        .expect("legacy-compatible manifest");
+
+        assert_eq!(effective_hash, "legacy-run-identity");
     }
 }

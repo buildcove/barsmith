@@ -87,9 +87,17 @@ pub(super) struct RegistryRecord<'a> {
     pub stop_distance_column: Option<&'a str>,
     pub stop_distance_unit: String,
     pub risk_model: &'static str,
+    pub run_policy: Option<RunPolicyRecord>,
     pub top_calmar: Option<TopResultRecord>,
     pub top_total_r: Option<TopResultRecord>,
     pub checksum_file: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct RunPolicyRecord {
+    pub policy_ids: Vec<String>,
+    pub excluded_features: Vec<String>,
+    pub enumeration_compat_features: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]

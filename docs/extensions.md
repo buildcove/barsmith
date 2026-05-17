@@ -11,7 +11,7 @@ A target wrapper owns:
 - numeric feature blocks,
 - boolean feature blocks,
 - target folders,
-- `feature_ranges.json`,
+- `feature_policy.json`,
 - a static `TargetRegistry`,
 - a small wrapper binary that calls `barsmith::run_with_registry(...)`.
 
@@ -31,9 +31,10 @@ pub const FEATURE_BLOCKS: &[FeatureBlock] = &[FeatureBlock::new(
 )];
 ```
 
-`FeatureFrame` reads raw/prepared columns and writes feature columns. Only names
-listed in `TargetFeatureSpec` become searchable catalog features. Target-internal
-support columns can be written by a block and omitted from the spec.
+`FeatureFrame` reads raw/prepared columns and writes feature columns. A feature
+becomes searchable only when the target declares it in `TargetFeatureSpec` and
+exposes it through `feature_policy.json`. Target-internal support columns can be
+written by a block and omitted from both.
 
 ## Hot Path
 
@@ -45,5 +46,5 @@ dispatch to the per-combination hot path.
 
 - `example/crates/barsmith-example-targets/` shows a complete public target.
 - `templates/consumer-workspace/` shows a user-owned wrapper with a custom
-  indicator, custom numeric feature, custom boolean feature, target, ranges, and
+  indicator, custom numeric feature, custom boolean feature, target policy, and
   registry.

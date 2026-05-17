@@ -19,6 +19,7 @@ use crate::data::ColumnarData;
 use crate::feature::{ComparisonOperator, ComparisonSpec, FeatureCategory, FeatureDescriptor};
 use crate::mask::MaskCache;
 use crate::progress::ProgressTracker;
+use crate::run_policy::{ActiveRunPolicySet, formula_references_any_feature};
 use crate::s3::S3Destination;
 use crate::stats::{self, EvaluationContext, StatSummary};
 use crate::storage::{CumulativeStore, ResultRow};
@@ -151,6 +152,35 @@ fn infer_years_from_dataset(data: &ColumnarData) -> Option<f64> {
     }
 }
 
+fn filter_rows_by_run_policy(
+    rows: Vec<ResultRow>,
+    policy: Option<&ActiveRunPolicySet>,
+) -> Vec<ResultRow> {
+    let Some(policy) = policy else {
+        return rows;
+    };
+    let excluded = policy.excluded_feature_set();
+    if excluded.is_empty() {
+        return rows;
+    }
+
+    let before = rows.len();
+    let filtered: Vec<ResultRow> = rows
+        .into_iter()
+        .filter(|row| !formula_references_any_feature(&row.combination, &excluded))
+        .collect();
+    let removed = before.saturating_sub(filtered.len());
+    if removed > 0 {
+        info!(
+            filtered_existing_rows = %format_int(removed as u64),
+            remaining_rows = %format_int(filtered.len() as u64),
+            excluded_features = ?policy.excluded_features,
+            "Run policy filtered existing cumulative result rows"
+        );
+    }
+    filtered
+}
+
 pub struct PermutationPipeline {
     config: Config,
     feature_pools: FeaturePools,
@@ -162,6 +192,7 @@ pub struct PermutationPipeline {
     scalar_bound_meta: Vec<Option<(u16, BoundKind)>>,
     /// Number of base features that can appear in scalar-bound constraints.
     scalar_base_count: u16,
+    excluded_feature_meta: Vec<bool>,
 }
 
 /// Direction of a scalar threshold bound for structural constraints.
@@ -207,12 +238,14 @@ impl PermutationPipeline {
         let feature_pools = FeaturePools::new(features);
         let (scalar_bound_meta, scalar_base_count) =
             Self::build_scalar_bound_metadata(&feature_pools, &comparison_specs);
+        let excluded_feature_meta = Vec::new();
         Self {
             config,
             feature_pools,
             comparison_specs: Arc::new(comparison_specs),
             scalar_bound_meta,
             scalar_base_count,
+            excluded_feature_meta,
         }
     }
 
@@ -293,6 +326,81 @@ impl PermutationPipeline {
         }
 
         true
+    }
+
+    fn combo_respects_run_policy(&self, indices: &[usize]) -> bool {
+        if self.excluded_feature_meta.is_empty() {
+            return true;
+        }
+        !indices.iter().any(|&idx| {
+            self.excluded_feature_meta
+                .get(idx)
+                .copied()
+                .unwrap_or(false)
+        })
+    }
+
+    fn rebuild_excluded_feature_metadata(&mut self, policy: Option<&ActiveRunPolicySet>) {
+        let Some(policy) = policy else {
+            self.excluded_feature_meta.clear();
+            return;
+        };
+        let excluded = policy.excluded_feature_set();
+        if excluded.is_empty() {
+            self.excluded_feature_meta.clear();
+            return;
+        }
+
+        self.excluded_feature_meta = self
+            .feature_pools
+            .descriptors()
+            .iter()
+            .map(|descriptor| {
+                if excluded.contains(&descriptor.name) {
+                    return true;
+                }
+                self.comparison_specs
+                    .get(&descriptor.name)
+                    .is_some_and(|spec| {
+                        excluded.contains(&spec.base_feature)
+                            || spec
+                                .rhs_feature
+                                .as_ref()
+                                .is_some_and(|rhs| excluded.contains(rhs))
+                    })
+            })
+            .collect();
+    }
+
+    fn missing_policy_exclusions(&self, policy: &ActiveRunPolicySet) -> Vec<String> {
+        let excluded = policy.excluded_feature_set();
+        if excluded.is_empty() {
+            return Vec::new();
+        }
+
+        let mut matched = HashSet::new();
+        for descriptor in self.feature_pools.descriptors() {
+            if excluded.contains(&descriptor.name) {
+                matched.insert(descriptor.name.clone());
+            }
+            if let Some(spec) = self.comparison_specs.get(&descriptor.name) {
+                if excluded.contains(&spec.base_feature) {
+                    matched.insert(spec.base_feature.clone());
+                }
+                if let Some(rhs) = spec.rhs_feature.as_ref() {
+                    if excluded.contains(rhs) {
+                        matched.insert(rhs.clone());
+                    }
+                }
+            }
+        }
+
+        policy
+            .excluded_features
+            .iter()
+            .filter(|name| !matched.contains(*name))
+            .cloned()
+            .collect()
     }
 
     /// Render feature indices as the stored `a && b && c` combination label.
@@ -534,6 +642,43 @@ impl PermutationPipeline {
         let prior_results_retained = had_existing_results && !self.config.force_recompute;
 
         let (store, resume_offset) = CumulativeStore::new(&self.config)?;
+        let active_run_policy =
+            crate::run_policy::load_active_run_policies(&self.config.output_dir)?;
+        self.rebuild_excluded_feature_metadata(active_run_policy.as_ref());
+        if let Some(policy) = active_run_policy.as_ref() {
+            let missing_policy_exclusions = self.missing_policy_exclusions(policy);
+            if !missing_policy_exclusions.is_empty() {
+                return Err(anyhow!(
+                    "Active run policy excludes feature(s) that do not exist in the effective catalog: {:?}",
+                    missing_policy_exclusions
+                ));
+            }
+            if verbose && !policy.excluded_features.is_empty() {
+                info!(
+                    excluded_features = ?policy.excluded_features,
+                    matching_catalog_descriptors = self
+                        .excluded_feature_meta
+                        .iter()
+                        .filter(|&&value| value)
+                        .count(),
+                    "Run policy will skip future combinations containing excluded features"
+                );
+            }
+            let excluded = policy.excluded_feature_set();
+            let conflicting_required = self
+                .config
+                .require_any_features
+                .iter()
+                .filter(|name| excluded.contains(*name))
+                .cloned()
+                .collect::<Vec<_>>();
+            if !conflicting_required.is_empty() {
+                return Err(anyhow!(
+                    "--require-any-features cannot require feature(s) excluded by active run policy: {:?}",
+                    conflicting_required
+                ));
+            }
+        }
         // Only the first store open should honor force_recompute.
         self.config.force_recompute = false;
         let skip_evaluation = false;
@@ -641,6 +786,7 @@ impl PermutationPipeline {
             ) {
                 Ok(rows) => {
                     info!("Existing cumulative results before this run (partial catalog)");
+                    let rows = filter_rows_by_run_policy(rows, active_run_policy.as_ref());
                     if self.config.report_metrics.is_full() {
                         let rows = if self.config.stats_detail == StatsDetail::Core {
                             match self.recompute_full_stats_for_rows(&rows, &data, &bitset_catalog)
@@ -688,6 +834,7 @@ impl PermutationPipeline {
         let mut total_eval_secs: f32 = 0.0;
         let mut total_ingest_secs: f32 = 0.0;
         let mut total_subset_save_secs: f32 = 0.0;
+        let mut total_policy_skipped: u64 = 0;
         let mut timing_history: Vec<BatchTimingSnapshot> = Vec::new();
         let mut effective_batch_size = self.config.batch_size.max(1);
         let batch_tuner = if self.config.auto_batch {
@@ -950,6 +1097,10 @@ impl PermutationPipeline {
                                         return;
                                     }
                                 }
+                                if !self.combo_respects_run_policy(indices) {
+                                    *flag = 1;
+                                    return;
+                                }
                                 if !self.combo_respects_scalar_bounds(indices) {
                                     *flag = 1;
                                 }
@@ -960,8 +1111,17 @@ impl PermutationPipeline {
                 let struct_secs = struct_start.elapsed().as_secs_f32();
                 let filter_secs = subset_secs + struct_secs;
                 let batch_pruned = prune_flags.iter().filter(|&&v| v != 0).count();
+                let batch_policy_skipped = if self.excluded_feature_meta.is_empty() {
+                    0
+                } else {
+                    batch
+                        .iter()
+                        .filter(|indices| !self.combo_respects_run_policy(indices))
+                        .count()
+                };
 
                 total_enumerated += enumerated_count as u64;
+                total_policy_skipped += batch_policy_skipped as u64;
                 // total_evaluated is updated after we know how many combinations
                 // we actually evaluated.
 
@@ -1205,6 +1365,7 @@ impl PermutationPipeline {
                                     eval_finalize_ms = %format_int(eval_profile_finalize_ms),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1226,6 +1387,7 @@ impl PermutationPipeline {
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1258,6 +1420,7 @@ impl PermutationPipeline {
                                     eval_finalize_ms = %format_int(eval_profile_finalize_ms),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1278,6 +1441,7 @@ impl PermutationPipeline {
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1310,6 +1474,7 @@ impl PermutationPipeline {
                                     eval_finalize_ms = %format_int(eval_profile_finalize_ms),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1329,6 +1494,7 @@ impl PermutationPipeline {
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
+                                    policy_skip = %format_int(batch_policy_skipped as u64),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1375,6 +1541,13 @@ impl PermutationPipeline {
                     "   Evaluated:  {}",
                     format_int(total_evaluated as u128)
                 );
+                if total_policy_skipped > 0 {
+                    let _ = writeln!(
+                        buffer,
+                        "   Policy-skip candidates: {}",
+                        format_int(total_policy_skipped as u128)
+                    );
+                }
                 let _ = writeln!(
                     buffer,
                     "   Phase timing (approx): enum={}, filter={}, eval={}, ingest={}, subset_save={}",
@@ -1389,6 +1562,7 @@ impl PermutationPipeline {
                 info!(
                     enumerated = %format_int(total_enumerated as u128),
                     total_evaluated = %format_int(total_evaluated as u128),
+                    policy_skip = %format_int(total_policy_skipped as u128),
                     enum_secs = %format_duration(total_enum_secs),
                     filter_secs = %format_duration(total_filter_secs),
                     eval_secs = %format_duration(total_eval_secs),

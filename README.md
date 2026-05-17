@@ -166,12 +166,12 @@ crates/
 
 example/
   crates/barsmith-example/          # sample CLI wrapper
-  crates/barsmith-example-targets/  # sample target registry and feature ranges
+  crates/barsmith-example-targets/  # sample target registry and feature policy
 ```
 
 Public framework crates do not ship trading indicators. The example target owns
 its small educational indicator/feature blocks under `example/`; private or
-third-party wrappers own their own indicators, features, target ranges, and run
+third-party wrappers own their own indicators, features, target policy, and run
 artifacts. Public crates must never depend on private crates.
 
 Companion repositories provide their own static `TargetRegistry` and call

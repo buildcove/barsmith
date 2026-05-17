@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use barsmith_core::config::Config;
 use barsmith_core::formula_eval::{FormulaEvaluationReport, FormulaResult};
+use barsmith_core::run_policy::{ActiveRunPolicySet, load_active_run_policies};
 use barsmith_core::storage::{ResultQuery, ResultRankBy, ResultRow, query_result_store};
 use barsmith_target_kit::TargetRegistry;
 
@@ -17,7 +18,8 @@ use super::helpers::{
 };
 use super::records::{
     CommandRecord, ForwardManifest, ForwardRegistryRecord, ForwardTopResultRecord,
-    REGISTRY_SCHEMA_VERSION, RegistryRecord, RunKind, StandardOutputPlan, TopResultRecord,
+    REGISTRY_SCHEMA_VERSION, RegistryRecord, RunKind, RunPolicyRecord, StandardOutputPlan,
+    TopResultRecord,
 };
 use super::reports::{
     best_total_return, write_forward_selection_markdown, write_forward_summary_with_registry,
@@ -64,6 +66,7 @@ pub fn write_closeout_files_with_registry(
     registry: TargetRegistry,
 ) -> Result<()> {
     let completed_at = now_iso();
+    let run_policy = load_active_run_policies(&plan.output_dir)?.map(run_policy_record);
     let top_calmar = query_top_result(config, ResultRankBy::CalmarRatio)
         .ok()
         .flatten();
@@ -77,6 +80,7 @@ pub fn write_closeout_files_with_registry(
         top_total_r.as_ref(),
         &completed_at,
         registry,
+        run_policy.as_ref(),
     )?;
     let checksums = write_checksums(plan)?;
 
@@ -107,6 +111,7 @@ pub fn write_closeout_files_with_registry(
                 config.position_sizing,
                 config.stop_distance_column.as_deref(),
             ),
+            run_policy: run_policy.clone(),
             top_calmar: top_calmar
                 .as_ref()
                 .map(|row| top_result_record("stored results ordered by calmar_ratio", row)),
@@ -124,6 +129,14 @@ pub fn write_closeout_files_with_registry(
     }
 
     Ok(())
+}
+
+fn run_policy_record(policy: ActiveRunPolicySet) -> RunPolicyRecord {
+    RunPolicyRecord {
+        policy_ids: policy.policy_ids,
+        excluded_features: policy.excluded_features,
+        enumeration_compat_features: policy.enumeration_compat_features,
+    }
 }
 
 pub fn write_forward_closeout_files_with_registry(
@@ -396,6 +409,7 @@ fn write_summary(
     top_total_r: Option<&ResultRow>,
     completed_at: &str,
     registry: TargetRegistry,
+    run_policy: Option<&RunPolicyRecord>,
 ) -> Result<()> {
     let mut summary = String::new();
     summary.push_str("# Barsmith Run Summary\n\n");
@@ -440,6 +454,22 @@ fn write_summary(
             .unwrap_or_else(|| "none".to_string())
     ));
     summary.push('\n');
+
+    if let Some(policy) = run_policy {
+        summary.push_str("## Run Policy\n\n");
+        summary.push_str(&format!(
+            "- Active policies: `{}`\n",
+            policy.policy_ids.join(", ")
+        ));
+        summary.push_str(&format!(
+            "- Excluded features: `{}`\n",
+            policy.excluded_features.join(", ")
+        ));
+        summary.push_str(&format!(
+            "- Enumeration-compat features: `{}`\n\n",
+            policy.enumeration_compat_features.join(", ")
+        ));
+    }
 
     push_comb_result(
         &mut summary,

@@ -111,7 +111,7 @@ pub(super) fn audit_continuous_coverage(
     }
 
     info!(
-        "Found {} continuous features in dataframe but not in CONTINUOUS_FEATURES/feature_ranges.json:",
+        "Found {} continuous features in dataframe but not in CONTINUOUS_FEATURES/feature_policy.json:",
         unexpected.len()
     );
     for (name, p1, p99, data_min, data_max) in &unexpected {
@@ -120,7 +120,7 @@ pub(super) fn audit_continuous_coverage(
             name, p1, p99, data_min, data_max
         );
     }
-    info!("Add these to feature_ranges.json if you want to include them in threshold testing");
+    info!("Add these to feature_policy.json if you want to include them in threshold testing");
 }
 
 pub(super) fn audit_continuous_definitions(df: &DataFrame, feature_spec: TargetFeatureSpec) {

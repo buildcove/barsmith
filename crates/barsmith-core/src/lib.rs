@@ -8,7 +8,7 @@
 //! intended for direct use.
 //!
 //! Keep strategy-specific preparation outside this crate. Wrapper target crates
-//! own indicators, feature blocks, target metadata, and feature ranges.
+//! own indicators, feature blocks, target metadata, and feature policy.
 
 pub mod asset;
 pub mod backtest;
@@ -29,6 +29,7 @@ pub mod pipeline;
 pub mod progress;
 pub mod protocol;
 mod run_identity;
+pub mod run_policy;
 pub mod s3;
 pub mod selection;
 pub mod stats;

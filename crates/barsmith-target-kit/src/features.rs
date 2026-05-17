@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::feature_policy::FeaturePolicy;
 use crate::targets::registry::{PUBLIC_TARGET_REGISTRY, TargetFeatureSpec, TargetRegistry};
 use crate::thresholds;
 use anyhow::Result;
@@ -50,6 +51,9 @@ impl FeatureCatalog {
                 config.target
             )
         })?;
+        let feature_policy = registry.feature_policy(&config.target)?;
+        let run_catalog_policy =
+            barsmith_core::run_policy::load_catalog_policy(&config.output_dir)?;
         audit_boolean_definitions(df, feature_spec);
         audit_boolean_coverage(df, registry, feature_spec);
         audit_continuous_definitions(df, feature_spec);
@@ -57,7 +61,7 @@ impl FeatureCatalog {
 
         // Constant flags and exact duplicate masks cannot add signal, but they
         // do multiply the search.
-        let mut descriptors = Self::boolean_descriptors(feature_spec);
+        let mut descriptors = Self::boolean_descriptors(&feature_policy, feature_spec);
         descriptors = prune_boolean_constants_and_duplicates(descriptors, df);
 
         let threshold_catalog = thresholds::generate_threshold_catalog_from_frame_with_registry(
@@ -66,6 +70,7 @@ impl FeatureCatalog {
             &config.target,
             registry,
             feature_spec,
+            &run_catalog_policy.enumeration_compat_features,
         )?;
         let mut comparison_specs = threshold_catalog.specs;
         descriptors.extend(threshold_catalog.descriptors);
@@ -108,11 +113,14 @@ impl FeatureCatalog {
         })
     }
 
-    pub fn boolean_descriptors(feature_spec: TargetFeatureSpec) -> Vec<FeatureDescriptor> {
-        feature_spec
-            .boolean_features
+    pub fn boolean_descriptors(
+        feature_policy: &FeaturePolicy,
+        _feature_spec: TargetFeatureSpec,
+    ) -> Vec<FeatureDescriptor> {
+        feature_policy
+            .enabled_boolean_features()
             .iter()
-            .map(|name| FeatureDescriptor::boolean(name, feature_spec.boolean_note))
+            .map(|feature| FeatureDescriptor::boolean(&feature.name, &feature.description))
             .collect()
     }
 

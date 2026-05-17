@@ -7,13 +7,13 @@ use crate::features::custom_blocks::CUSTOM_FEATURE_BLOCKS;
 pub mod features;
 
 pub const ID: &str = "my_target";
-const FEATURE_RANGES_JSON: &str = include_str!("feature_ranges.json");
+const FEATURE_POLICY_JSON: &str = include_str!("feature_policy.json");
 
 pub const METADATA: TargetMetadata = TargetMetadata::new(
     ID,
     true,
     None,
-    FEATURE_RANGES_JSON,
+    FEATURE_POLICY_JSON,
     features::FEATURE_SPEC,
     CUSTOM_FEATURE_BLOCKS,
     attach,
@@ -61,4 +61,3 @@ fn attach(frame: &mut TargetFrame<'_>, config: &Config) -> Result<()> {
         ),
     )
 }
-
