@@ -1,0 +1,19 @@
+{
+  "schema_version": 3,
+  "run_kind": "data",
+  "command": "backadjust-databento",
+  "dataset_id": "es_30m_official_v_next_hybrid_databento_tv_tail",
+  "run_id": "backadjust_hybrid_tail_budgeted_with_details_20260517",
+  "status": "warn",
+  "started_at": "2026-05-17T05:58:57.277534Z",
+  "completed_at": "2026-05-17T05:58:57.741536Z",
+  "git_sha": "1f7837046d3cbd191d69a069e82f6e1e416a2099",
+  "git_short_sha": "1f78370",
+  "git_dirty": null,
+  "git_status_sha256": null,
+  "run_path": "runs/artifacts/data/es_30m_official_v_next_hybrid_databento_tv_tail/backadjust_hybrid_tail_budgeted_with_details_20260517",
+  "command_sha256": "3f498d3d6a4089e1837ff31e7675a351fa30290cf3c5b6f7a147b303c4616d9d",
+  "checksum_file": "checksums.sha256",
+  "manifest_sha256": "16a88b0d9b5dc1afa3d783a1d5d83a0dd74f99cb818e4b190f096e2fdd5a5041",
+  "summary_report": "runs/artifacts/data/es_30m_official_v_next_hybrid_databento_tv_tail/backadjust_hybrid_tail_budgeted_with_details_20260517/reports/summary.md"
+}

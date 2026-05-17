@@ -40,6 +40,7 @@ Not supported by the default CLI:
 - **Holdout-aware selection**: default pre-ranked, post-confirmed formula selection with explicit gate artifacts.
 - **Strict selection workflow (`select`)**: one Rust-native path for discovery export, validation, overfit/stress diagnostics, and one-formula lockbox evaluation.
 - **Strict research workflow**: protocol manifests, formula-export provenance, validation/lockbox/live-shadow stages, PBO/CSCV, PSR/DSR, and stress reports for overfit-resistant research.
+- **Rust-native data pipeline**: inspect OHLCV files, infer TradingView backadjustment segments, validate Databento raw contracts, generate backadjusted candidates, and stitch canonical CSVs without Python.
 - **Resume & durability**: incremental Parquet parts + a DuckDB view for fast `top results` queries.
 - **Rust-native reporting**: query cumulative result stores and export formula results, FRS windows, equity curves, and optional plots without external scripts.
 - **Deterministic runs**: stable CSV fingerprinting and run identity manifests to prevent accidental resume on incompatible inputs or settings.
@@ -123,7 +124,7 @@ cargo run --release -p barsmith_cli -- comb \
   --target 2x_atr_tp_atr_stop \
   --direction long \
   --dataset-id es_30m_official_v2 \
-  --run-slug no_stacking
+  --run-id no_stacking
 ```
 
 This writes full artifacts under
@@ -133,6 +134,61 @@ lightweight registry JSON under
 artifacts remain ignored by Git; registry records are meant for future audit
 traceability without embedding local artifact paths or formula text. Combination
 registry records include both best Calmar and best total-R summaries.
+
+## Data pipeline
+
+Use `barsmith_data` for canonical OHLCV maintenance before a research run. It is
+separate from `barsmith_cli` so data-vendor parsing and backadjustment logic do
+not affect the evaluator hot path.
+
+Typical flow:
+
+```bash
+export TV_RAW=/path/to/tradingview/raw.csv
+export TV_BACKADJUSTED=/path/to/tradingview/backadjusted.csv
+export DATABENTO_CSV_DIR=/path/to/databento/per-contract-csv
+export DATA_OUT=/path/to/local/output
+
+cargo run --release -p barsmith_data -- tv-rolls \
+  --raw "$TV_RAW" \
+  --backadjusted "$TV_BACKADJUSTED" \
+  --dataset-id es_30m_tv \
+  --run-id infer_tv_rolls
+
+cargo run --release -p barsmith_data -- validate-raw \
+  --tv-raw "$TV_RAW" \
+  --databento "$DATABENTO_CSV_DIR" \
+  --tv-rolls runs/artifacts/data/es_30m_tv/infer_tv_rolls/tv_rolls.json \
+  --dataset-id es_30m_tv \
+  --run-id validate_tv_raw_vs_databento
+```
+
+Then generate a Databento-authored candidate and validate it against
+TradingView overlap:
+
+```bash
+cargo run --release -p barsmith_data -- backadjust-databento \
+  --databento "$DATABENTO_CSV_DIR" \
+  --tv-rolls runs/artifacts/data/es_30m_tv/infer_tv_rolls/tv_rolls.json \
+  --contract-map runs/artifacts/data/es_30m_tv/validate_tv_raw_vs_databento/contract_map.json \
+  --tv-backadjusted-parity "$TV_BACKADJUSTED" \
+  --output "$DATA_OUT/es_30m_databento_tv_basis_candidate.csv" \
+  --dataset-id es_30m_databento_tv_basis \
+  --run-id backadjust_databento_tv_basis_parity
+```
+
+`--tv-backadjusted-parity` does not copy TradingView rows into the output. It
+writes Databento-generated rows and records overlap parity against TradingView.
+Use `--tv-backadjusted-tail` when generating a hybrid production dataset where
+Databento owns the covered prefix and TradingView fills only the missing tail.
+Data run IDs must be path-safe, and existing data run folders are protected
+unless `--force-run` is passed. See `docs/data-pipeline.md`.
+
+When you need to extend an existing trusted output from a newer TradingView
+backadjusted export, use `barsmith_data tv-extend validate` followed by
+`barsmith_data tv-extend write`. The write command preserves the existing file
+as the byte-for-byte output prefix and appends only TradingView rows after the
+base file's final timestamp.
 
 ### Contract sizing for ATR-stop targets
 
@@ -169,7 +225,7 @@ cargo run -p barsmith_cli -- eval-formulas \
   --stacking-mode no-stacking \
   --position-sizing fractional \
   --dataset-id es_30m_official_v2 \
-  --run-slug no_stacking_forward \
+  --run-id no_stacking_forward \
   --plot \
   --plot-mode combined
 ```
@@ -296,6 +352,7 @@ see `docs/testing.md`, `docs/performance.md`, and `docs/review-checklist.md`.
 - `docs/README.md` (index)
 - `docs/quickstart.md`
 - `docs/data-contract.md`
+- `docs/data-pipeline.md`
 - `docs/cli.md`
 - `docs/runs.md`
 - `docs/outputs.md`
@@ -388,7 +445,7 @@ Performance depends heavily on:
 This is an example command shape for a long local run. It is macOS-specific (`caffeinate`) and this repo is marked unstable.
 
 ```bash
-caffeinate -dimsu cargo run --release -p barsmith_cli -- comb --csv ../es_30m.csv --direction short --target next_bar_color_and_wicks --dataset-id es_30m_official_v2 --run-slug no_stacking --max-depth 5 --min-samples 4000 --date-end 2024-12-31 --feature-pairs --auto-batch --batch-size 8000000 --stats-detail core --report formula --top-k 10000 --max-drawdown 25 --max-drawdown-report 25 --min-calmar-report 1.0 --subset-pruning --asset MES --profile-eval off
+caffeinate -dimsu cargo run --release -p barsmith_cli -- comb --csv ../es_30m.csv --direction short --target next_bar_color_and_wicks --dataset-id es_30m_official_v2 --run-id no_stacking --max-depth 5 --min-samples 4000 --date-end 2024-12-31 --feature-pairs --auto-batch --batch-size 8000000 --stats-detail core --report formula --top-k 10000 --max-drawdown 25 --max-drawdown-report 25 --min-calmar-report 1.0 --subset-pruning --asset MES
 ```
 
 ## Project layout

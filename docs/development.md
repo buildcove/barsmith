@@ -10,12 +10,14 @@ This repo pins a Rust toolchain for consistent formatting/linting in CI. See `ru
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo check -p barsmith_cli --no-default-features
+cargo check -p barsmith_data
 cargo test --workspace --all-targets --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 cargo audit --deny warnings
 bash -n scripts/*.sh
 scripts/check_stale_cli_flags.sh
 scripts/check_registry_schema.sh
+scripts/data_pipeline_smoke.sh
 scripts/golden_smoke.sh
 scripts/performance_gate.sh
 scripts/benchmark_smoke.sh
@@ -32,6 +34,8 @@ scripts/benchmark_smoke.sh
 - Run the Rust benchmark gate before ending performance-sensitive implementation work and before pushing it.
 - Keep formula evaluation on the shared Rust evaluator path so ranked-formula workflows do not drift from combination-search semantics.
 - Keep target additions inside `custom_rs/src/targets/<target-id>/` plus the explicit `custom_rs` registry. Shared indicator math belongs in `barsmith_indicators`.
+- Keep OHLCV source validation, backadjustment, and stitching in `barsmith_data`; do not put vendor data-maintenance logic in the evaluator hot path.
+- Keep direct Databento DBN ingestion behind the `barsmith_data/databento-dbn` feature so default evaluator builds do not pull DBN/zstd dependencies.
 - Keep resume semantics conservative. New settings that affect the search space or result meaning belong in the run identity manifest.
 - Keep generated outputs, local benchmark data, Parquet, DuckDB, and raw private CSVs out of git.
 - Document breaking changes in `docs/migration.md` and user-facing behavior in the relevant docs page.

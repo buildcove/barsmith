@@ -12,6 +12,20 @@ Required columns:
 - `open`, `high`, `low`, `close` (numeric)
 - `volume` (numeric)
 
+Use `barsmith_data` when creating or extending a canonical OHLCV CSV from
+TradingView or Databento sources. It validates timestamp alignment, tick
+alignment, overlap equality, source hashes, and safe stitch writes before a new
+canonical file is produced.
+
+For Databento-generated backadjusted files, `--tv-backadjusted-parity`
+validates overlap against TradingView without changing the output source. The
+output remains Databento-authored. For the default production generation path,
+`--tv-backadjusted-tail` and `hybrid-tv-tail` produce canonical OHLCV with
+Databento as the prefix authority and TradingView as the tail authority after
+the validated Databento boundary. `tv-extend` is separate: it preserves an
+existing trusted output as the byte-for-byte prefix and appends rows from a
+newer TradingView backadjusted CSV after exact overlap validation.
+
 Notes:
 
 - Date filtering (`--date-start`, `--date-end`) is applied after the engineered dataset is loaded and uses the calendar date derived from `timestamp`.

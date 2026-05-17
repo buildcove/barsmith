@@ -5,6 +5,7 @@ This page describes Barsmith’s supported Rust workflows at a high level.
 ## Crates
 
 - `barsmith_cli`: CLI entrypoint (`comb`, `eval-formulas`, `results`, `select`, `protocol`)
+- `barsmith_data`: isolated OHLCV inspection, TradingView roll inference, Databento validation, backadjustment, and stitching CLI
 - `barsmith_bench`: Rust-native benchmark runner and regression comparison gate
 - `barsmith_indicators`: reusable Polars-free indicator and rolling-window math
 - `barsmith_rs`: core library (dataset loading, combination enumeration, evaluation, storage)
@@ -44,6 +45,24 @@ The README contains a detailed flowchart: see `README.md` (“How `comb` works�
 9. Optional stress diagnostics rerun the selected formula under cost, slippage, and sizing scenarios.
 10. Optional equity-curve exports replay selected top formulas through the shared selection logic and keep plotting outside the evaluator path.
 11. `select` records workflow status and source search accounting so reviewers can audit the path without terminal logs.
+
+## Data maintenance flow
+
+`barsmith_data` prepares canonical OHLCV files before they enter
+`barsmith_cli comb`.
+
+1. `inspect` reads a CSV and reports schema, range, duplicates, and timestamp ordering.
+2. `tv-rolls` compares TradingView raw/backadjusted exports and infers piecewise-constant additive roll deltas.
+3. `validate-raw` resamples Databento per-contract CSVs, selects the best matching contract per TV segment, and compares overlap rows exactly by tick.
+4. `backadjust-databento` applies the inferred roll deltas to Databento raw contracts and writes a new candidate CSV. With `--tv-backadjusted-parity`, TradingView is used only as an overlap parity oracle; the output remains Databento-authored.
+5. `backadjust-databento --tv-backadjusted-tail` or `hybrid-tv-tail validate/write` creates the default production shape: Databento prefix through the validated boundary, then TradingView rows only for the missing tail.
+6. `stitch validate` checks exact overlap, monotonicity, duplicate timestamps, source hashes, and extension rows.
+7. `stitch write` writes a new canonical CSV only from a passing validation report whose source hashes still match.
+8. `tv-extend validate/write` extends an existing trusted output from a newer TradingView backadjusted export while preserving the existing output bytes as the exact prefix.
+
+This crate does not depend on `barsmith_rs`, `custom_rs`, or the evaluator
+storage stack. That keeps vendor-specific data maintenance outside the search
+hot path.
 
 ## Durability model
 

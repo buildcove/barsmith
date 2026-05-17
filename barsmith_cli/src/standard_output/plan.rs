@@ -7,7 +7,7 @@ use crate::cli::{CombArgs, EvalFormulasArgs, PlotModeValue};
 
 use super::helpers::{
     dataset_id_from_csv, dataset_id_from_prepared, format_direction, git_rev_parse,
-    normalize_target, now_compact, now_iso, sanitize_segment, shell_join,
+    git_status_snapshot, normalize_target, now_compact, now_iso, sanitize_segment, shell_join,
 };
 use super::{RunKind, StandardOutputPlan};
 
@@ -22,6 +22,7 @@ pub fn resolve_comb_output(args: &CombArgs, argv: &[OsString]) -> Result<Standar
 
     let git_sha = git_rev_parse(["rev-parse", "HEAD"]);
     let git_short_sha = git_rev_parse(["rev-parse", "--short=12", "HEAD"]);
+    let git_status = git_status_snapshot();
     let created_at = now_compact();
     let slug = args
         .run_slug
@@ -62,6 +63,8 @@ pub fn resolve_comb_output(args: &CombArgs, argv: &[OsString]) -> Result<Standar
         created_at: now_iso(),
         git_sha,
         git_short_sha,
+        git_dirty: git_status.dirty,
+        git_status_sha256: git_status.status_sha256,
         registry_dir: Some(args.registry_dir.clone()),
         artifact_uri: args.artifact_uri.clone(),
         checksum_artifacts: args.checksum_artifacts,
@@ -84,6 +87,7 @@ pub fn resolve_forward_output(
 
     let git_sha = git_rev_parse(["rev-parse", "HEAD"]);
     let git_short_sha = git_rev_parse(["rev-parse", "--short=12", "HEAD"]);
+    let git_status = git_status_snapshot();
     let created_at = now_compact();
     let slug = args
         .run_slug
@@ -124,6 +128,8 @@ pub fn resolve_forward_output(
         created_at: now_iso(),
         git_sha,
         git_short_sha,
+        git_dirty: git_status.dirty,
+        git_status_sha256: git_status.status_sha256,
         registry_dir: Some(args.registry_dir.clone()),
         artifact_uri: args.artifact_uri.clone(),
         checksum_artifacts: args.checksum_artifacts,

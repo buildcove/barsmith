@@ -5,6 +5,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 doc_terms=(
+  "--match-tv-backadjusted"
   "--min-sample-size"
   "--report-metrics"
   "--logic"
@@ -41,6 +42,8 @@ for term in "${doc_terms[@]}"; do
 done
 
 source_aliases=(
+  'long = "match-tv-backadjusted"'
+  "match_tv_backadjusted"
   'alias = "min-sample-size"'
   'alias = "report-metrics"'
   'alias = "logic"'
@@ -56,7 +59,7 @@ source_aliases=(
 )
 
 for alias_expr in "${source_aliases[@]}"; do
-  if rg --fixed-strings --line-number -- "$alias_expr" barsmith_cli/src; then
+  if rg --fixed-strings --line-number -- "$alias_expr" barsmith_cli/src barsmith_data/src; then
     failed=1
   fi
 done

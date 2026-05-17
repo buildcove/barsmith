@@ -1,0 +1,19 @@
+{
+  "schema_version": 3,
+  "run_kind": "data",
+  "command": "backadjust-databento",
+  "dataset_id": "es_30m_tv_databento_match",
+  "run_id": "backadjust_databento_tv_parity_20260517",
+  "status": "warn",
+  "started_at": "2026-05-17T06:49:52.387695Z",
+  "completed_at": "2026-05-17T06:49:52.825890Z",
+  "git_sha": "1f7837046d3cbd191d69a069e82f6e1e416a2099",
+  "git_short_sha": "1f78370",
+  "git_dirty": true,
+  "git_status_sha256": "8919dcd67a9ada485bea96399d9a92ae02a358974b9b9e33c02532884612217b",
+  "run_path": "runs/artifacts/data/es_30m_tv_databento_match/backadjust_databento_tv_parity_20260517",
+  "command_sha256": "ce1b8609f52e19a22b09793bddb2d5ac194ba96ac56bef87ae783f2578618ea1",
+  "checksum_file": "checksums.sha256",
+  "manifest_sha256": "be48459b875e5477d88febb269c4919b42fa8851994bb3056b28a4cc93a83567",
+  "summary_report": "runs/artifacts/data/es_30m_tv_databento_match/backadjust_databento_tv_parity_20260517/reports/summary.md"
+}

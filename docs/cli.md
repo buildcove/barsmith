@@ -7,6 +7,22 @@ Barsmith’s default CLI is `barsmith_cli`. The supported workflows are Rust-nat
 - `results`: query a cumulative Barsmith run folder without opening DuckDB manually.
 - `select`: strict workflow for discovery export, validation, and lockbox evidence.
 
+The data-maintenance CLI is `barsmith_data`. It is a separate binary for OHLCV
+inspection, TradingView roll inference, Databento raw parity checks,
+backadjustment, and safe canonical CSV stitching. Its `--dataset-id` and
+`--run-id` values must be path-safe lowercase identifiers, and existing data run
+folders require `--force-run` before they can be replaced. See
+`docs/data-pipeline.md`.
+
+For Databento-generated backadjusted files, use `barsmith_data
+backadjust-databento --tv-backadjusted-parity` to validate overlap against
+TradingView while keeping Databento rows as the output source. Use
+`--tv-backadjusted-tail` or `hybrid-tv-tail validate/write` for the default
+production shape: Databento prefix with a TradingView tail. Use
+`barsmith_data tv-extend validate` and `barsmith_data tv-extend write` only
+when an existing trusted output should be extended from a newer TradingView
+backadjusted export.
+
 ## Help
 
 ```bash
@@ -15,6 +31,7 @@ barsmith_cli comb --help
 barsmith_cli eval-formulas --help
 barsmith_cli results --help
 barsmith_cli select --help
+barsmith_data --help
 ```
 
 PNG plotting is included in the default build. If `barsmith_cli` is built with
@@ -30,7 +47,8 @@ Use `comb` when you want Barsmith to engineer features, enumerate combinations, 
 - `--csv <FILE>`: raw OHLCV CSV input
 - `--runs-root <DIR>`: optional override for the artifact root; defaults to `runs/artifacts`
 - `--dataset-id <ID>`: dataset label for standard output paths; defaults to the input CSV stem
-- `--run-id <ID>` / `--run-slug <TEXT>`: control the standard run folder name
+- `--run-id <ID>`: stable run folder name for reproducible local commands
+- `--run-slug <TEXT>`: optional suffix used only when Barsmith generates a timestamped run ID
 - `--registry-dir <DIR>`: optional override for the registry root; defaults to `runs/registry`
 - `--artifact-uri <URI>`: durable storage location recorded in command and registry metadata
 - `--checksum-artifacts`: include Parquet, DuckDB, and log files in `checksums.sha256`
@@ -45,7 +63,7 @@ barsmith_cli comb \
   --target 2x_atr_tp_atr_stop \
   --direction long \
   --dataset-id es_30m_official_v2 \
-  --run-slug no_stacking
+  --run-id no_stacking
 ```
 
 The generated registry record is safe for Git by design: it stores a portable
@@ -128,7 +146,7 @@ barsmith_cli eval-formulas \
   --stacking-mode no-stacking \
   --position-sizing contracts \
   --dataset-id es_30m_official_v2 \
-  --run-slug contracts_forward \
+  --run-id contracts_forward \
   --plot \
   --plot-mode combined
 ```
@@ -161,7 +179,8 @@ Important flags:
 - `--ack-rerun-lockbox`: record a repeated lockbox attempt as contaminated rerun evidence.
 - `--runs-root <DIR>`: optional override for the artifact root; defaults to `runs/artifacts`.
 - `--dataset-id <ID>`: dataset label for standard output paths.
-- `--run-id <ID>` / `--run-slug <TEXT>`: control the standard run folder name.
+- `--run-id <ID>`: stable run folder name for reproducible local commands.
+- `--run-slug <TEXT>`: optional suffix used only when Barsmith generates a timestamped run ID.
 - `--registry-dir <DIR>`: optional override for the registry root; defaults to `runs/registry`.
 - `--artifact-uri <URI>`: durable storage location recorded in command and registry metadata.
 - `--checksum-artifacts`: include generated CSV, JSON, and plot files in `checksums.sha256`.

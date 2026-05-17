@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-const REGISTRY_SCHEMA_VERSION: u64 = 2;
+const REGISTRY_SCHEMA_VERSION: u64 = 3;
 
 #[test]
 fn tracked_registry_records_match_current_schema() {
@@ -24,6 +24,7 @@ fn tracked_registry_records_match_current_schema() {
         validate_common_record(&path, &value);
         match value.get("run_kind").and_then(Value::as_str) {
             Some("comb") => validate_comb_record(&path, &value),
+            Some("data") => validate_data_record(&path, &value),
             Some("forward-test") => validate_forward_record(&path, &value),
             other => panic!("{} has unsupported run_kind {other:?}", path.display()),
         }
@@ -42,12 +43,13 @@ fn validate_common_record(path: &Path, value: &Value) {
         "run_kind",
         "run_id",
         "dataset_id",
-        "target",
         "started_at",
         "completed_at",
         "run_path",
         "command_sha256",
         "checksum_file",
+        "git_dirty",
+        "git_status_sha256",
     ] {
         assert!(
             value.get(field).is_some(),
@@ -70,10 +72,25 @@ fn validate_common_record(path: &Path, value: &Value) {
         "{} should not store private local paths",
         path.display()
     );
+    assert!(
+        value
+            .get("git_dirty")
+            .is_some_and(|value| value.is_boolean() || value.is_null()),
+        "{} should store git_dirty as bool or null",
+        path.display()
+    );
+    assert!(
+        value
+            .get("git_status_sha256")
+            .is_some_and(|value| value.is_string() || value.is_null()),
+        "{} should store git_status_sha256 as string or null",
+        path.display()
+    );
 }
 
 fn validate_comb_record(path: &Path, value: &Value) {
     for field in [
+        "target",
         "direction",
         "position_sizing",
         "stop_distance_unit",
@@ -89,8 +106,19 @@ fn validate_comb_record(path: &Path, value: &Value) {
     }
 }
 
+fn validate_data_record(path: &Path, value: &Value) {
+    for field in ["command", "status", "manifest_sha256", "summary_report"] {
+        assert!(
+            value.get(field).is_some(),
+            "{} is missing data registry field {field}",
+            path.display()
+        );
+    }
+}
+
 fn validate_forward_record(path: &Path, value: &Value) {
     for field in [
+        "target",
         "cutoff",
         "prepared_sha256",
         "formulas_sha256",

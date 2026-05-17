@@ -43,7 +43,9 @@ locked to one ranking lens. Non-finite metrics are recorded as explicit strings
 such as `Inf`, `-Inf`, or `NaN`.
 Registry records also include the effective sizing metadata:
 `position_sizing`, `stop_distance_column`, `stop_distance_unit`, and
-`risk_model`.
+`risk_model`. Schema v3 also records `git_dirty` and `git_status_sha256` so a
+run created from uncommitted code is auditable instead of being represented by
+Git SHA alone.
 
 ## Resuming
 
@@ -102,7 +104,7 @@ barsmith_cli eval-formulas \
   --stacking-mode no-stacking \
   --position-sizing fractional \
   --dataset-id es_30m_official_v2 \
-  --run-slug no_stacking_forward \
+  --run-id no_stacking_forward \
   --plot \
   --plot-mode combined
 ```

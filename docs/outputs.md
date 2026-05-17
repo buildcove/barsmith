@@ -102,6 +102,60 @@ Forward-test manifests and registry records also include the effective
 stop-distance column and risk model, so validation results can be compared
 against discovery runs without relying on terminal output.
 
+Data-maintenance commands write their own standard run folders:
+
+```text
+runs/artifacts/
+  data/
+    <dataset-id>/
+      <run-id>/
+        command.txt
+        command.json
+        manifest.json
+        checksums.sha256
+        validation_report.json
+        reports/
+          summary.md
+```
+
+The matching registry record is written under
+`runs/registry/data/<dataset-id>/<run-id>.json`. Full source exports, generated
+canonical CSVs, and detailed mismatch artifacts remain local-only unless they
+are explicitly sanitized. Data run IDs must be path-safe lowercase identifiers,
+and an existing data run folder is replaced only when `--force-run` is passed.
+Data registry records include the command hash, source manifest hash, portable
+artifact path, Git SHA, `git_dirty`, and `git_status_sha256`. Historical records
+that predate schema v3 may have unknown dirty-state fields, but new records
+write them automatically.
+When `backadjust-databento` uses `--tv-backadjusted-parity`, the run also
+writes `tv_parity_summary.json`, `tv_parity_report.json`, and
+`tv_parity_mismatch_details.csv`. These files show overlap rows, exact OHLCV
+rows, price mismatches, volume-only mismatches, TradingView-only rows, and
+Databento-only rows. The mismatch CSV records candidate and reference OHLCV
+values for each overlap mismatch. The output CSV remains Databento-authored;
+TradingView is not copied into parity output.
+
+When `backadjust-databento` uses `--tv-backadjusted-tail`, or when
+`hybrid-tv-tail validate/write` is used directly, the run writes
+`hybrid_tail_validation.json`, `hybrid_tail_plan.json`,
+`row_source_ranges.json`, and `hybrid_tail_write_summary.json`. These artifacts
+record the Databento/TradingView boundary, Databento prefix rows, TradingView
+tail rows, accepted mismatch budgets, actual mismatch counts, source hashes,
+and final output hash. `hybrid_tail_mismatch_details.csv` records the
+candidate and reference OHLCV values for every prefix mismatch. The top-level
+`manifest.json` also records `databento_candidate`, `databento_prefix`,
+`tradingview_tail`, and final `output` row counts so a registry audit can
+verify the source mix without opening the detailed hybrid artifacts first.
+
+`tv-extend validate` writes `tv_extension_validation.json` and
+`tv_extension_plan.json` to prove that an existing output can be extended from a
+newer TradingView backadjusted export. `tv-extend write` writes
+`tv_extension_write_summary.json` with the output hash, base-prefix byte count,
+whether a separator newline was inserted, appended row count, and first/last
+appended timestamp. The auditable guarantee is that the existing output bytes
+are the exact prefix and appended records come from the incoming TradingView
+CSV.
+
 Common forward-test outputs are:
 
 - formula result CSV: pre/post rankings and strategy metrics

@@ -10,6 +10,12 @@ use serde::{Serialize, Serializer};
 
 use crate::cli::DirectionValue;
 
+#[derive(Debug, Clone)]
+pub(super) struct GitStatusSnapshot {
+    pub dirty: Option<bool>,
+    pub status_sha256: Option<String>,
+}
+
 pub(super) fn optional_metric(value: Option<f64>) -> String {
     value
         .map(format_metric)
@@ -108,6 +114,27 @@ pub(super) fn git_rev_parse<const N: usize>(args: [&str; N]) -> Option<String> {
     }
     let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if value.is_empty() { None } else { Some(value) }
+}
+
+pub(super) fn git_status_snapshot() -> GitStatusSnapshot {
+    let status = git_status_porcelain();
+    GitStatusSnapshot {
+        dirty: status.as_ref().map(|status| !status.trim().is_empty()),
+        status_sha256: status
+            .as_ref()
+            .map(|status| barsmith_rs::protocol::sha256_text(status)),
+    }
+}
+
+fn git_status_porcelain() -> Option<String> {
+    let output = Command::new("git")
+        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 pub(super) fn now_iso() -> String {

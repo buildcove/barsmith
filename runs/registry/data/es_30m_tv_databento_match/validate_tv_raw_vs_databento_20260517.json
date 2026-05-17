@@ -1,0 +1,19 @@
+{
+  "schema_version": 3,
+  "run_kind": "data",
+  "command": "validate-raw",
+  "dataset_id": "es_30m_tv_databento_match",
+  "run_id": "validate_tv_raw_vs_databento_20260517",
+  "status": "fail",
+  "started_at": "2026-05-17T04:42:44.650778Z",
+  "completed_at": "2026-05-17T04:42:45.050525Z",
+  "git_sha": "1f7837046d3cbd191d69a069e82f6e1e416a2099",
+  "git_short_sha": "1f78370",
+  "git_dirty": null,
+  "git_status_sha256": null,
+  "run_path": "runs/artifacts/data/es_30m_tv_databento_match/validate_tv_raw_vs_databento_20260517",
+  "command_sha256": "63094d964e8b44cd8017e44e9b031edecd52ec12a09d0b5aa72e053f22a63d8c",
+  "checksum_file": "checksums.sha256",
+  "manifest_sha256": "57f5653eb249b9f2af7c75bcc05116bd44a710381332799b3ef8c588c2186e60",
+  "summary_report": "runs/artifacts/data/es_30m_tv_databento_match/validate_tv_raw_vs_databento_20260517/reports/summary.md"
+}

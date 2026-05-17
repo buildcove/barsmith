@@ -6,6 +6,7 @@ Barsmith is currently marked **unstable**. Expect breaking changes.
 
 - `docs/quickstart.md` — install + first run (uses `tests/data/ohlcv_tiny.csv`)
 - `docs/data-contract.md` — raw CSV + prepared dataset contract
+- `docs/data-pipeline.md` — Rust-native OHLCV inspection, TradingView roll inference, Databento validation, backadjustment, and stitching
 - `docs/cli.md` — CLI flags and practical guidance for `comb`, `eval-formulas`, `results`, and `select`
 - `docs/selection.md` — strict choose-the-best workflow after discovery runs
 - `docs/research-protocol.md` — pre/post selection protocol, holdout confirmation, and overfit controls

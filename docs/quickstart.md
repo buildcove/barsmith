@@ -57,7 +57,7 @@ barsmith_cli eval-formulas \
   --stacking-mode no-stacking \
   --position-sizing fractional \
   --dataset-id tiny_sample \
-  --run-slug forward_test \
+  --run-id forward_test \
   --plot \
   --plot-mode combined
 ```

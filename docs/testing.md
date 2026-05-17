@@ -16,6 +16,7 @@ cargo audit --deny warnings
 bash -n scripts/*.sh
 scripts/check_stale_cli_flags.sh
 scripts/check_registry_schema.sh
+scripts/data_pipeline_smoke.sh
 ```
 
 Any advisory exception must be documented in `.cargo/audit.toml` with rationale, mitigation, and a revisit trigger. If the exception depends on an optional upstream crate being inactive, verify it with `cargo tree -i <crate> -e features`. Dependency advisory handling is documented in `SECURITY.md`.
@@ -26,6 +27,12 @@ with the current command surface. Historical removed-flag notes belong in
 
 The registry schema check validates Git-trackable records under `runs/registry`
 without inspecting full private artifacts under `runs/artifacts`.
+
+The data-pipeline smoke check runs the Rust `barsmith_data` fixture workflow:
+roll inference, raw parity validation, Databento backadjustment, stitch
+validation, stitch writing, Databento-authored TradingView parity, hybrid
+Databento-prefix/TradingView-tail output, and the TradingView-authoritative
+`tv-extend` validation/write path. It writes only under `target/` by default.
 
 ## Golden smoke
 
@@ -175,3 +182,8 @@ add tests for direction restrictions, target/RR/exit/risk columns, and any
 domain-specific edge cases. ATR/high-low target geometry changes should run the
 `target-generation` benchmark suite in addition to the default performance
 gate.
+
+For data-pipeline changes, add fixture-backed tests under `barsmith_data/tests/`
+for tick parsing, TradingView roll inference, Databento resampling, parity
+validation, backadjustment, and stitch refusal/writes. Keep fixtures tiny and
+synthetic; private TradingView/Databento exports stay out of Git.

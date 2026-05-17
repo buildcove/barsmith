@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::helpers::{serialize_metric, serialize_optional_metric};
 
-pub(super) const REGISTRY_SCHEMA_VERSION: u32 = 2;
+pub(super) const REGISTRY_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -36,6 +36,8 @@ pub struct StandardOutputPlan {
     pub created_at: String,
     pub git_sha: Option<String>,
     pub git_short_sha: Option<String>,
+    pub git_dirty: Option<bool>,
+    pub git_status_sha256: Option<String>,
     pub registry_dir: Option<PathBuf>,
     pub artifact_uri: Option<String>,
     pub checksum_artifacts: bool,
@@ -55,6 +57,8 @@ pub(super) struct CommandRecord<'a> {
     pub created_at: &'a str,
     pub git_sha: Option<&'a str>,
     pub git_short_sha: Option<&'a str>,
+    pub git_dirty: Option<bool>,
+    pub git_status_sha256: Option<&'a str>,
     pub output_dir: String,
     pub artifact_uri: Option<&'a str>,
     pub argv: &'a [String],
@@ -74,6 +78,8 @@ pub(super) struct RegistryRecord<'a> {
     pub completed_at: &'a str,
     pub git_sha: Option<&'a str>,
     pub git_short_sha: Option<&'a str>,
+    pub git_dirty: Option<bool>,
+    pub git_status_sha256: Option<&'a str>,
     pub artifact_uri: Option<&'a str>,
     pub run_path: String,
     pub command_sha256: String,
@@ -97,6 +103,8 @@ pub(super) struct ForwardManifest<'a> {
     pub created_at: &'a str,
     pub completed_at: &'a str,
     pub git_sha: Option<&'a str>,
+    pub git_dirty: Option<bool>,
+    pub git_status_sha256: Option<&'a str>,
     pub prepared_sha256: String,
     pub formulas_sha256: String,
     pub rr_column: Option<&'a str>,
@@ -135,6 +143,8 @@ pub(super) struct ForwardRegistryRecord<'a> {
     pub completed_at: &'a str,
     pub git_sha: Option<&'a str>,
     pub git_short_sha: Option<&'a str>,
+    pub git_dirty: Option<bool>,
+    pub git_status_sha256: Option<&'a str>,
     pub artifact_uri: Option<&'a str>,
     pub run_path: String,
     pub command_sha256: String,

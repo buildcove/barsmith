@@ -4,13 +4,15 @@ members = [
     "barsmith_indicators",
     "barsmith_cli",
     "custom_rs",
+    "barsmith_data",
     "barsmith_bench"
 ]
 default-members = [
     "barsmith_rs",
     "barsmith_indicators",
     "barsmith_cli",
-    "custom_rs"
+    "custom_rs",
+    "barsmith_data"
 ]
 resolver = "2"
 
