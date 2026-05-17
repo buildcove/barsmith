@@ -25,7 +25,7 @@ Use this checklist for behavior-sensitive Barsmith changes.
 
 - Hot-path changes avoid per-combination allocation, string work, locks, and dynamic dispatch.
 - Before/after timing uses the same machine, toolchain, release profile, fixture, and command.
-- `scripts/performance_gate.sh` passes and writes a structured hard-gate `barsmith_bench` report.
+- `scripts/performance_gate.sh` passes and writes a structured hard-gate `barsmith-bench` report.
 - `scripts/benchmark_smoke.sh` passes as a review-only CLI sanity check when CLI/runtime wiring changed.
 - `select validate` workflow changes include the `select-validate` benchmark suite or a documented reason it was skipped.
 - Stable microbenchmark comparison passes, or the regression has an explicit accepted tradeoff.

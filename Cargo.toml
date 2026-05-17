@@ -1,18 +1,16 @@
 [workspace]
 members = [
-    "barsmith_rs",
-    "barsmith_indicators",
-    "barsmith_cli",
-    "custom_rs",
-    "barsmith_data",
-    "barsmith_bench"
+    "crates/barsmith-core",
+    "crates/barsmith-indicators",
+    "crates/barsmith-targets",
+    "crates/barsmith",
+    "crates/barsmith-bench"
 ]
 default-members = [
-    "barsmith_rs",
-    "barsmith_indicators",
-    "barsmith_cli",
-    "custom_rs",
-    "barsmith_data"
+    "crates/barsmith-core",
+    "crates/barsmith-indicators",
+    "crates/barsmith-targets",
+    "crates/barsmith"
 ]
 resolver = "2"
 

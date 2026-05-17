@@ -22,11 +22,11 @@ run_case () {
 
   echo
   echo "== Running Barsmith: direction=${direction}, max-depth=${depth}, run-id=${label} =="
-  time cargo run --release -p barsmith_cli -- \
+  time cargo run --release -p barsmith -- \
     comb \
     --csv "$DATA" \
     --direction "$direction" \
-    --target next_bar_color_and_wicks \
+    --target atr_tp_atr_stop \
     --runs-root "$runs_root" \
     --registry-dir "$registry_dir" \
     --dataset-id es_30m_pre2025 \

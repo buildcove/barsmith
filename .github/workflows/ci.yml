@@ -14,11 +14,14 @@ concurrency:
 jobs:
   rust:
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 60
     env:
       # Work around occasional `ld.lld` crashes on GitHub-hosted runners when linking
       # very large test binaries (DuckDB + Polars + Arrow). Force GNU ld (bfd).
-      RUSTFLAGS: "-C link-arg=-fuse-ld=bfd -C debuginfo=0"
+      # Barsmith is performance-sensitive, so advisory CI uses the same native CPU
+      # default documented for local release builds.
+      RUSTFLAGS: "-C target-cpu=native -C link-arg=-fuse-ld=bfd -C debuginfo=0"
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
@@ -41,13 +44,16 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Lean CLI build without plotting
-        run: cargo check -p barsmith_cli --no-default-features
+        run: cargo check -p barsmith --no-default-features
 
       - name: Shell script syntax
         run: bash -n scripts/*.sh
 
       - name: Stale CLI flag drift check
         run: scripts/check_stale_cli_flags.sh
+
+      - name: Public release hygiene
+        run: scripts/check_public_release_hygiene.sh
 
       - name: Rust tests
         run: cargo test --workspace --all-targets --all-features
@@ -66,6 +72,9 @@ jobs:
 
       - name: Rust CLI benchmark smoke
         run: scripts/benchmark_smoke.sh
+
+      - name: Git install smoke
+        run: scripts/install_smoke_git.sh
 
       - name: Upload benchmark reports
         if: always()

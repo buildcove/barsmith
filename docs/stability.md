@@ -1,45 +1,21 @@
-# Stability and Support
+# Stability
 
-Barsmith is currently unstable. Breaking changes can happen before a stable release, and output schemas may evolve.
+Barsmith is unstable until the public API and output schemas settle.
 
-## Compatibility policy
+Stable within a pinned Git tag:
 
-Until a stable release:
+- CLI parsing for documented public commands.
+- Standard run folder shape.
+- Public target id `atr_tp_atr_stop`.
+- Prepared dataset columns documented in `data-contract.md`.
 
-- CLI flags may be removed when they are unsupported or misleading.
-- Output schemas may change with migration notes.
-- Run folders are protected by `run_manifest.json`, but old folders without a manifest must be recreated or forced.
-- The default CLI supports only documented `custom_rs` targets.
+Allowed to change before a stable release:
 
-The project prefers explicit breakage over accepting flags that imply behavior the evaluator does not implement.
+- Feature ranges.
+- Registry schema fields.
+- Benchmark suite composition.
+- Internal crate APIs.
+- Private extension API shape.
 
-## Supported surface
-
-Supported:
-
-- Rust stable toolchain pinned by `rust-toolchain.toml`.
-- `barsmith_cli comb` over OHLCV CSV input.
-- Local Parquet and DuckDB outputs.
-- Optional S3 upload through the AWS CLI.
-- Library use through `barsmith_rs` for callers that provide a prepared dataset.
-
-Not supported:
-
-- Live trading, broker integration, or order routing.
-- Financial advice or strategy recommendations.
-- OR/mixed combination logic in the default evaluator.
-- Private-data benchmark fixtures in git.
-
-## Security and privacy
-
-Do not include secrets, account identifiers, broker data, or private raw datasets in issues, docs, test fixtures, or generated output committed to the repository.
-
-Report vulnerabilities through the process in `SECURITY.md`.
-
-## Breaking-change documentation
-
-Every intentional breaking change should update:
-
-- `CHANGELOG.md`,
-- `docs/migration.md`,
-- the relevant user doc (`docs/cli.md`, `docs/data-contract.md`, `docs/runs.md`, or `docs/outputs.md`).
+Pin release tags for reproducibility. Do not build production evidence from
+moving branches.

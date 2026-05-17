@@ -1,0 +1,20 @@
+{
+  "schema_version": 3,
+  "run_kind": "comb",
+  "run_id": "synthetic_example",
+  "dataset_id": "tiny_sample",
+  "started_at": "2026-05-17T00:00:00Z",
+  "completed_at": "2026-05-17T00:00:01Z",
+  "run_path": "runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/synthetic_example",
+  "command_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "checksum_file": "checksums.sha256",
+  "git_dirty": false,
+  "git_status_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "target": "atr_tp_atr_stop",
+  "direction": "long",
+  "position_sizing": "fractional",
+  "stop_distance_unit": "points",
+  "risk_model": "fractional_r",
+  "top_calmar": "NaN",
+  "top_total_r": "NaN"
+}

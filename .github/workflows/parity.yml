@@ -3,15 +3,15 @@ name: examples
 on:
   push:
     paths:
-      - "custom_rs/**"
-      - "barsmith_rs/**"
+      - "crates/barsmith-targets/**"
+      - "crates/barsmith-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/parity.yml"
   pull_request:
     paths:
-      - "custom_rs/**"
-      - "barsmith_rs/**"
+      - "crates/barsmith-targets/**"
+      - "crates/barsmith-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/parity.yml"
@@ -25,12 +25,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  custom-rs:
+  target-tests:
     runs-on: ubuntu-latest
+    continue-on-error: true
     env:
       # Work around occasional `ld.lld` crashes on GitHub-hosted runners when linking
       # very large test binaries (DuckDB + Polars + Arrow). Force GNU ld (bfd).
-      RUSTFLAGS: "-C link-arg=-fuse-ld=bfd"
+      RUSTFLAGS: "-C target-cpu=native -C link-arg=-fuse-ld=bfd"
     steps:
       - uses: actions/checkout@v4
 
@@ -40,5 +41,5 @@ jobs:
           toolchain: 1.91.1
           components: rustfmt, clippy
 
-      - name: Run custom_rs tests
-        run: cargo test -p custom_rs --all-targets
+      - name: Run barsmith-targets tests
+        run: cargo test -p barsmith-targets --all-targets

@@ -9,8 +9,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "== Rust: core tests =="
-cargo test -p barsmith_rs --tests
-cargo test -p custom_rs --tests
+cargo test -p barsmith-core --tests
+cargo test -p barsmith-targets --tests
 
 echo
 echo "All parity checks completed."

@@ -12,17 +12,17 @@ formula.
 Inspect the protocol first:
 
 ```bash
-barsmith_cli select explain \
+barsmith select explain \
   --protocol research_protocol.json
 ```
 
 Run strict validation from a discovery/pre-only comb run:
 
 ```bash
-barsmith_cli select validate \
-  --source-output-dir runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
-  --target 2x_atr_tp_atr_stop \
+barsmith select validate \
+  --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
+  --target atr_tp_atr_stop \
   --direction long \
   --cutoff 2024-12-31 \
   --research-protocol research_protocol.json \
@@ -46,10 +46,10 @@ candidate artifacts.
 Use `--dry-run` before a long run:
 
 ```bash
-barsmith_cli select validate \
-  --source-output-dir runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
-  --target 2x_atr_tp_atr_stop \
+barsmith select validate \
+  --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
+  --target atr_tp_atr_stop \
   --direction long \
   --cutoff 2024-12-31 \
   --research-protocol research_protocol.json \
@@ -61,13 +61,13 @@ barsmith_cli select validate \
 Run lockbox once with the frozen selected formula:
 
 ```bash
-barsmith_cli select lockbox \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
-  --formulas runs/artifacts/forward-test/2x_atr_tp_atr_stop/es_30m_official_v1/2024-12-31/validation_2024_12_31/selected_formulas.txt \
-  --target 2x_atr_tp_atr_stop \
+barsmith select lockbox \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
+  --formulas runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v1/2024-12-31/validation_2024_12_31/selected_formulas.txt \
+  --target atr_tp_atr_stop \
   --cutoff 2025-06-30 \
   --research-protocol research_protocol.json \
-  --formula-export-manifest runs/artifacts/forward-test/2x_atr_tp_atr_stop/es_30m_official_v1/2024-12-31/validation_2024_12_31/formula_export_manifest.json \
+  --formula-export-manifest runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v1/2024-12-31/validation_2024_12_31/formula_export_manifest.json \
   --dataset-id es_30m_official_v1 \
   --run-id lockbox_2025_06_30 \
   --asset MES \

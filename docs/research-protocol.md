@@ -95,10 +95,10 @@ Lockbox mode is deliberately restrictive. It accepts exactly one formula, disabl
 Create a protocol file before discovery:
 
 ```bash
-barsmith_cli protocol init \
+barsmith protocol init \
   --output research_protocol.json \
   --dataset-id es_30m_official_v2 \
-  --target 2x_atr_tp_atr_stop \
+  --target atr_tp_atr_stop \
   --direction long \
   --discovery-start 2020-01-01 \
   --discovery-end 2024-12-31 \
@@ -109,7 +109,7 @@ barsmith_cli protocol init \
   --candidate-top-k 1000
 ```
 
-Use `barsmith_cli protocol validate --protocol research_protocol.json` in CI or before long runs. Validation rejects unsupported schema versions, `strict=false`, invalid window ordering, and overlapping discovery/validation/lockbox windows. Use `protocol explain` when reviewing a run folder.
+Use `barsmith protocol validate --protocol research_protocol.json` in CI or before long runs. Validation rejects unsupported schema versions, `strict=false`, invalid window ordering, and overlapping discovery/validation/lockbox windows. Use `protocol explain` when reviewing a run folder.
 
 Strict `eval-formulas` requires:
 
@@ -121,7 +121,7 @@ Strict `eval-formulas` requires:
 Strict mode rejects unsupported protocol schema versions, protocol files with `strict=false`, overlapping stage windows, target or direction mismatches, formula manifests without a matching `protocol_sha256`, and formula exports that overlap the validation or lockbox windows.
 
 The recommended CLI entrypoint for strict validation and lockbox evidence is
-`barsmith_cli select`. It wraps `results` and `eval-formulas` so the safe path
+`barsmith select`. It wraps `results` and `eval-formulas` so the safe path
 exports candidates, binds the manifest, runs validation, writes diagnostics, and
 records `workflow_status` in one command.
 
@@ -166,10 +166,10 @@ Forward-test registry records store formula hashes and decision metadata instead
 Run discovery on the pre window only:
 
 ```bash
-barsmith_cli comb \
+barsmith comb \
   --csv data/es_30m_official_v2.csv \
   --direction long \
-  --target 2x_atr_tp_atr_stop \
+  --target atr_tp_atr_stop \
   --position-sizing contracts \
   --asset MES \
   --date-end 2024-12-31 \
@@ -180,10 +180,10 @@ barsmith_cli comb \
 Run holdout confirmation through the strict selection workflow:
 
 ```bash
-barsmith_cli select validate \
-  --source-output-dir runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v2/discovery_pre_2024_12_31 \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
-  --target 2x_atr_tp_atr_stop \
+barsmith select validate \
+  --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/discovery_pre_2024_12_31 \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
+  --target atr_tp_atr_stop \
   --direction long \
   --cutoff 2024-12-31 \
   --research-protocol research_protocol.json \
@@ -201,13 +201,13 @@ Review `reports/selection.md` first. Treat `diagnostic_top_post_formula_sha256` 
 Run lockbox once with the selected formula:
 
 ```bash
-barsmith_cli select lockbox \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
-  --formulas runs/artifacts/forward-test/2x_atr_tp_atr_stop/es_30m_official_v2/2024-12-31/holdout_confirm/selected_formulas.txt \
-  --target 2x_atr_tp_atr_stop \
+barsmith select lockbox \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
+  --formulas runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v2/2024-12-31/holdout_confirm/selected_formulas.txt \
+  --target atr_tp_atr_stop \
   --cutoff 2025-06-30 \
   --research-protocol research_protocol.json \
-  --formula-export-manifest runs/artifacts/forward-test/2x_atr_tp_atr_stop/es_30m_official_v2/2024-12-31/holdout_confirm/formula_export_manifest.json \
+  --formula-export-manifest runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v2/2024-12-31/holdout_confirm/formula_export_manifest.json \
   --stacking-mode no-stacking \
   --dataset-id es_30m_official_v2 \
   --run-id lockbox_once

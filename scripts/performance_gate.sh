@@ -37,8 +37,8 @@ COMPARISON_MD="${BARSMITH_PERF_COMPARISON_MD:-$DEFAULT_COMPARISON_MD}"
 MEDIAN_BUDGET="${BARSMITH_PERF_MEDIAN_BUDGET_PCT:-3.0}"
 P95_BUDGET="${BARSMITH_PERF_P95_BUDGET_PCT:-5.0}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith_bench}"
-CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith_cli}"
+BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
+CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith}"
 CSV="${BARSMITH_BENCH_CSV:-tests/data/ohlcv_tiny.csv}"
 OUT_DIR="${BARSMITH_PERF_OUT:-tmp/performance-gate/$SAFE_SUITE}"
 MAX_DEPTH="${BARSMITH_BENCH_MAX_DEPTH:-2}"
@@ -92,7 +92,7 @@ else
   echo "baseline=<none; run-only mode>"
 fi
 
-build_args=(--release -p barsmith_bench)
+build_args=(--release -p barsmith-bench)
 case "$SUITE" in
   target-generation)
     build_args+=(--features target-generation)
@@ -101,7 +101,7 @@ esac
 needs_cli=false
 case "$SUITE" in
   all|comb-cli|results-cli|strict-eval|formula-eval|select-validate|selection-workflow)
-    build_args+=(-p barsmith_cli)
+    build_args+=(-p barsmith)
     needs_cli=true
     ;;
 esac

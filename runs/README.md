@@ -20,9 +20,9 @@ traceability in Git.
 Generate a standardized run folder and registry record with:
 
 ```bash
-barsmith_cli comb \
+barsmith comb \
   --csv ../es_30m.csv \
-  --target 2x_atr_tp_atr_stop \
+  --target atr_tp_atr_stop \
   --direction long \
   --dataset-id es_30m_official_v2 \
   --run-slug no_stacking
@@ -40,10 +40,10 @@ through silent `null` values.
 Forward-test runs use the same pattern:
 
 ```bash
-barsmith_cli eval-formulas \
-  --prepared runs/artifacts/comb/2x_atr_tp_atr_stop/long/es_30m_official_v2/<run-id>/barsmith_prepared.csv \
+barsmith eval-formulas \
+  --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/<run-id>/barsmith_prepared.csv \
   --formulas formulas.txt \
-  --target 2x_atr_tp_atr_stop \
+  --target atr_tp_atr_stop \
   --cutoff 2024-12-31 \
   --dataset-id es_30m_official_v2 \
   --run-slug no_stacking_forward \

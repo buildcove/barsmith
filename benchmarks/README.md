@@ -39,16 +39,16 @@ The `smoke` suite is the normal pre-push performance gate. It includes:
 Additional targeted suites are available for performance-sensitive areas that are not part of the default smoke baseline:
 
 - `comb-depth5`: starts the synthetic evaluator at depth 5 so max-depth-5 searches are measured directly.
-- `target-generation`: measures `2x_atr_tp_atr_stop` ATR target construction on synthetic OHLCV/ATR data. Build with `--features target-generation` when running this suite.
+- `target-generation`: measures `atr_tp_atr_stop` ATR target construction on synthetic OHLCV/ATR data. Build with `--features target-generation` when running this suite.
 - `select-validate`: runs the strict selection workflow over a tiny discovery result store. It is review-only because it includes CLI startup, storage, and filesystem noise.
 
 Run the broader local suite:
 
 ```bash
-cargo build --release -p barsmith_bench -p barsmith_cli
-target/release/barsmith_bench run \
+cargo build --release -p barsmith-bench -p barsmith
+target/release/barsmith-bench run \
   --suite all \
-  --barsmith-bin target/release/barsmith_cli \
+  --barsmith-bin target/release/barsmith \
   --samples 7 \
   --out target/barsmith-bench/all-current.json
 ```
@@ -89,8 +89,8 @@ Comparison deltas are relative to the baseline: negative means faster, positive 
 For combination-search refactors, run the `comb-eval` suite directly before a larger CLI profile:
 
 ```bash
-cargo build --release -p barsmith_bench
-target/release/barsmith_bench run \
+cargo build --release -p barsmith-bench
+target/release/barsmith-bench run \
   --suite comb-eval \
   --samples 21 \
   --out target/barsmith-bench/comb-eval-current.json
@@ -99,7 +99,7 @@ target/release/barsmith_bench run \
 For max-depth-5 refactors, run the dedicated depth-5 suite:
 
 ```bash
-target/release/barsmith_bench run \
+target/release/barsmith-bench run \
   --suite comb-depth5 \
   --samples 21 \
   --out target/barsmith-bench/comb-depth5-current.json
@@ -108,7 +108,7 @@ target/release/barsmith_bench run \
 For target-generation refactors, run:
 
 ```bash
-cargo run --release -p barsmith_bench --features target-generation -- run \
+cargo run --release -p barsmith-bench --features target-generation -- run \
   --suite target-generation \
   --samples 21 \
   --out target/barsmith-bench/target-generation-current.json

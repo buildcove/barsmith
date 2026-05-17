@@ -10,7 +10,7 @@ Prerequisites:
 Common commands:
 - Format: `cargo fmt --all --check`
 - Lint: `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-- Lean CLI check: `cargo check -p barsmith_cli --no-default-features`
+- Lean CLI check: `cargo check -p barsmith --no-default-features`
 - Test: `cargo test --workspace --all-targets --all-features`
 - Script syntax: `bash -n scripts/*.sh`
 - CLI drift check: `scripts/check_stale_cli_flags.sh`

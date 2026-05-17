@@ -4,13 +4,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CSV="${BARSMITH_GOLDEN_CSV:-tests/data/ohlcv_tiny.csv}"
 OUT_ROOT="${BARSMITH_GOLDEN_OUT:-tmp/golden-smoke}"
-FORMULA_PREPARED="${BARSMITH_GOLDEN_FORMULA_PREPARED:-barsmith_rs/tests/fixtures/formula_eval_prepared.csv}"
-FORMULA_FILE="${BARSMITH_GOLDEN_FORMULAS:-barsmith_rs/tests/fixtures/formula_eval_formulas.txt}"
+FORMULA_PREPARED="${BARSMITH_GOLDEN_FORMULA_PREPARED:-crates/barsmith-core/tests/fixtures/formula_eval_prepared.csv}"
+FORMULA_FILE="${BARSMITH_GOLDEN_FORMULAS:-crates/barsmith-core/tests/fixtures/formula_eval_formulas.txt}"
 RUNS_ROOT="$OUT_ROOT/artifacts"
 REGISTRY_DIR="$OUT_ROOT/registry"
-DRY_OUT="$RUNS_ROOT/comb/next_bar_color_and_wicks/long/tiny_sample/golden_dry"
-RUN_OUT="$RUNS_ROOT/comb/next_bar_color_and_wicks/long/tiny_sample/golden_real"
-FORMULA_OUT="$RUNS_ROOT/forward-test/2x_atr_tp_atr_stop/formula_fixture/2024-12-31/golden_forward"
+DRY_OUT="$RUNS_ROOT/comb/atr_tp_atr_stop/long/tiny_sample/golden_dry"
+RUN_OUT="$RUNS_ROOT/comb/atr_tp_atr_stop/long/tiny_sample/golden_real"
+FORMULA_OUT="$RUNS_ROOT/forward-test/atr_tp_atr_stop/formula_fixture/2024-12-31/golden_forward"
 
 cd "$ROOT"
 
@@ -34,13 +34,13 @@ echo "== Barsmith golden smoke =="
 echo "csv=$CSV"
 echo "out=$OUT_ROOT"
 
-cargo build --release -p barsmith_cli
+cargo build --release -p barsmith
 
-target/release/barsmith_cli \
+target/release/barsmith \
   comb \
   --csv "$CSV" \
   --direction long \
-  --target next_bar_color_and_wicks \
+  --target atr_tp_atr_stop \
   --position-sizing fractional \
   --runs-root "$RUNS_ROOT" \
   --dataset-id tiny_sample \
@@ -57,11 +57,11 @@ target/release/barsmith_cli \
 test -f "$DRY_OUT/barsmith_prepared.csv"
 test -f "$DRY_OUT/command.json"
 
-target/release/barsmith_cli \
+target/release/barsmith \
   comb \
   --csv "$CSV" \
   --direction long \
-  --target next_bar_color_and_wicks \
+  --target atr_tp_atr_stop \
   --position-sizing fractional \
   --runs-root "$RUNS_ROOT" \
   --dataset-id tiny_sample \
@@ -84,24 +84,24 @@ test -f "$RUN_OUT/command.txt"
 test -f "$RUN_OUT/command.json"
 test -f "$RUN_OUT/checksums.sha256"
 test -f "$RUN_OUT/reports/summary.md"
-test -f "$REGISTRY_DIR/comb/next_bar_color_and_wicks/long/tiny_sample/golden_real.json"
+test -f "$REGISTRY_DIR/comb/atr_tp_atr_stop/long/tiny_sample/golden_real.json"
 test -f "$RUN_OUT/cumulative.duckdb"
 find "$RUN_OUT/results_parquet" -name 'part-*.parquet' -type f | grep -q .
 grep -q '"run_identity_hash"' "$RUN_OUT/run_manifest.json"
 
-target/release/barsmith_cli \
+target/release/barsmith \
   results \
   --output-dir "$RUN_OUT" \
   --direction long \
-  --target next_bar_color_and_wicks \
+  --target atr_tp_atr_stop \
   --min-samples 25 \
   --limit 3 >/dev/null
 
-target/release/barsmith_cli \
+target/release/barsmith \
   comb \
   --csv "$CSV" \
   --direction long \
-  --target next_bar_color_and_wicks \
+  --target atr_tp_atr_stop \
   --position-sizing fractional \
   --runs-root "$RUNS_ROOT" \
   --dataset-id tiny_sample \
@@ -118,11 +118,11 @@ target/release/barsmith_cli \
   --top-k 3 \
   --ack-new-df
 
-target/release/barsmith_cli \
+target/release/barsmith \
   eval-formulas \
   --prepared "$FORMULA_PREPARED" \
   --formulas "$FORMULA_FILE" \
-  --target 2x_atr_tp_atr_stop \
+  --target atr_tp_atr_stop \
   --position-sizing fractional \
   --stacking-mode no-stacking \
   --cutoff 2024-12-31 \
@@ -147,7 +147,7 @@ test -s "$FORMULA_OUT/frs_summary.csv"
 test -s "$FORMULA_OUT/frs_windows.csv"
 test -s "$FORMULA_OUT/equity_curves.csv"
 test -s "$FORMULA_OUT/plots/equity_curves.png"
-test -s "$REGISTRY_DIR/forward-test/2x_atr_tp_atr_stop/formula_fixture/2024-12-31/golden_forward.json"
+test -s "$REGISTRY_DIR/forward-test/atr_tp_atr_stop/formula_fixture/2024-12-31/golden_forward.json"
 grep -q 'formula_results.csv' "$FORMULA_OUT/checksums.sha256"
 grep -q 'plots/equity_curves.png' "$FORMULA_OUT/checksums.sha256"
 

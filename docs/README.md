@@ -1,24 +1,22 @@
-# Barsmith docs
+# Barsmith Docs
 
-Barsmith is currently marked **unstable**. Expect breaking changes.
+Barsmith is currently unstable. Pin Git tags and expect breaking changes before
+the first stable release.
 
-## Contents
-
-- `docs/quickstart.md` — install + first run (uses `tests/data/ohlcv_tiny.csv`)
-- `docs/data-contract.md` — raw CSV + prepared dataset contract
-- `docs/data-pipeline.md` — Rust-native OHLCV inspection, TradingView roll inference, Databento validation, backadjustment, and stitching
-- `docs/cli.md` — CLI flags and practical guidance for `comb`, `eval-formulas`, `results`, and `select`
-- `docs/selection.md` — strict choose-the-best workflow after discovery runs
-- `docs/research-protocol.md` — pre/post selection protocol, holdout confirmation, and overfit controls
-- `docs/runs.md` — running long experiments (resume, standard run folders, batching)
-- `docs/outputs.md` — what gets written + how to query results (DuckDB/Parquet)
-- `docs/architecture.md` — crate layout + the `comb` pipeline at a high level
-- `docs/targets.md` — `custom_rs` target catalog, shared indicators, and prepared datasets
-- `docs/performance.md` — performance knobs and build tips
-- `docs/unsafe.md` — first-party unsafe Rust inventory and review policy
-- `docs/testing.md` — local validation matrix and CI expectations
-- `docs/migration.md` — breaking changes and resume/output migration notes
-- `docs/stability.md` — project maturity, compatibility, and support boundary
-- `docs/review-checklist.md` — correctness, resume, performance, and data hygiene review checklist
-- `docs/troubleshooting.md` — common errors and fixes
-- `docs/development.md` — contributing/dev workflows (tests, formatting, audit)
+- `quickstart.md`: install and first local run
+- `cli.md`: command reference for `comb`, `eval-formulas`, `results`, and `select`
+- `data-contract.md`: raw OHLCV input and prepared dataset schema
+- `targets.md`: public target boundary and extension rules
+- `architecture.md`: crate layout and public/private separation
+- `runs.md`: standard output layout, resume, and audit records
+- `outputs.md`: generated files and result querying
+- `selection.md`: pre/post formula selection workflow
+- `research-protocol.md`: strict protocol and holdout stages
+- `performance.md`: native builds and benchmark gates
+- `testing.md`: local validation matrix and advisory CI
+- `unsafe.md`: first-party unsafe Rust inventory
+- `stability.md`: compatibility policy
+- `migration.md`: current breaking changes
+- `review-checklist.md`: code review checklist
+- `troubleshooting.md`: common local failures
+- `development.md`: contributor workflow

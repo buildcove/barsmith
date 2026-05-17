@@ -1,28 +1,23 @@
 # Troubleshooting
 
-## “Prepared dataset already exists … re-run with --ack-new-df”
+## `--stacking-mode no-stacking` Fails
 
-The default CLI always writes `barsmith_prepared.csv` into the resolved run folder. If it already exists, pass `--ack-new-df` to overwrite it.
+No-stacking needs an integer `<target>_exit_i` column. For the public target the
+column is `atr_tp_atr_stop_exit_i`.
 
-## “Different run identity …”
+## Resume Is Rejected
 
-Barsmith writes `run_manifest.json` and prevents accidentally reusing a run folder with a different dataset, target, direction, catalog, date window, pruning mode, cost/sizing mode, or other resume-sensitive setting. Use `--force` to explicitly clear/overwrite cumulative outputs, or choose a fresh `--run-id`.
+Use a new `--run-id` when the CSV, target behavior, feature ranges, sizing, or
+filter settings changed. Use `--force` only when you intentionally replace an
+old run folder.
 
-## “Missing required '<target>_exit_i' column for --stacking-mode no-stacking”
+## Contract Sizing Looks Different From Raw ATR
 
-`--stacking-mode no-stacking` requires an integer `<target>_exit_i` column in the prepared dataset. Targets implemented in `custom_rs` must emit that column when they are intended to support no-stacking evaluation.
+For the public target, contract sizing uses `atr_tp_atr_stop_risk`, which is
+tick-rounded realized stop distance. That is expected and is more precise than
+raw ATR for contract sizing.
 
-See `docs/data-contract.md`.
+## CI Fails But Local Passes
 
-## S3 upload failures
-
-S3 upload uses the AWS CLI (`aws s3 cp`). Ensure:
-
-- `aws` is on PATH
-- AWS credentials are configured for the environment (e.g., `aws configure` or env vars)
-
-## GitHub CI linker crash (SIGBUS / ld.lld)
-
-On GitHub-hosted runners, `ld.lld` may occasionally crash when linking very large Rust test binaries (DuckDB + Polars + Arrow).
-
-CI mitigates this by forcing GNU ld (bfd) via `RUSTFLAGS=-C link-arg=-fuse-ld=bfd`.
+CI is advisory. Re-run the local gate from `docs/testing.md`, record the
+evidence, and investigate real regressions before release.

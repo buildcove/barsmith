@@ -22,8 +22,8 @@ SAMPLES="${BARSMITH_BENCH_SAMPLES:-7}"
 WARMUPS="${BARSMITH_BENCH_WARMUPS:-5}"
 REPORT="${BARSMITH_BENCH_REPORT:-$DEFAULT_REPORT}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith_bench}"
-CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith_cli}"
+BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
+CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith}"
 
 cd "$ROOT"
 
@@ -43,7 +43,7 @@ echo "out=$REPORT"
 echo "work_dir=$OUT_DIR/work"
 echo "max_depth=$MAX_DEPTH min_samples=$MIN_SAMPLES max_combos=$MAX_COMBOS batch_size=$BATCH_SIZE workers=$WORKERS samples=$SAMPLES warmups=$WARMUPS"
 
-build_args=(--release -p barsmith_bench)
+build_args=(--release -p barsmith-bench)
 bench_args=(
   run
   --suite "$SUITE"
@@ -61,7 +61,7 @@ bench_args=(
 
 case "$SUITE" in
   all|comb-cli|results-cli|strict-eval|formula-eval|select-validate|selection-workflow)
-    build_args+=(-p barsmith_cli)
+    build_args+=(-p barsmith)
     bench_args+=(--barsmith-bin "$CLI_BIN")
     ;;
 esac

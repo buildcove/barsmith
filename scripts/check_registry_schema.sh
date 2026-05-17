@@ -4,4 +4,4 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-cargo test -p barsmith_cli --test registry_schema
+cargo test -p barsmith --test registry_schema
