@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/my-barsmith",
+    "crates/my-barsmith-targets",
+]
+resolver = "2"
+

@@ -8,6 +8,7 @@ cargo check --workspace --all-targets
 cargo test --workspace --all-targets
 scripts/check_stale_cli_flags.sh
 scripts/check_public_release_hygiene.sh
+scripts/check_consumer_template.sh
 scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
@@ -19,15 +20,18 @@ BARSMITH_INSTALL_SMOKE_SOURCE=path scripts/install_smoke_git.sh
 ```
 
 Use default `BARSMITH_INSTALL_SMOKE_SOURCE=git` for committed release
-candidates because it exercises `cargo install --git file://... -p barsmith
---locked`.
+candidates because it exercises:
+
+```bash
+cargo install --git file://... -p barsmith-example --locked
+```
 
 ## Focused Commands
 
 ```bash
 cargo test -p barsmith-core --tests
-cargo test -p barsmith-targets --tests
-cargo test -p barsmith --test cli_smoke
+cargo test -p barsmith-target-kit --tests
+cargo test -p barsmith-example --test cli_smoke
 cargo test -p barsmith --test registry_schema
 ```
 

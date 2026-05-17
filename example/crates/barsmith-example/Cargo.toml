@@ -1,0 +1,21 @@
+[package]
+name = "barsmith-example"
+version = "0.1.0"
+edition = "2024"
+description = "Example Barsmith CLI with a target registry."
+license = "Apache-2.0"
+repository = "https://github.com/latentedge/barsmith"
+publish = false
+
+[[bin]]
+name = "barsmith-example"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.102"
+barsmith = { path = "../../../crates/barsmith", version = "0.1.0" }
+barsmith_example_targets = { package = "barsmith-example-targets", path = "../barsmith-example-targets", version = "0.1.0" }
+
+[dev-dependencies]
+barsmith_core = { package = "barsmith-core", path = "../../../crates/barsmith-core", version = "0.1.0" }
+tempfile = "3.27"

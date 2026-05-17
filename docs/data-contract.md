@@ -1,8 +1,8 @@
 # Data Contract
 
-Barsmith public workflows accept CSV input. Vendor-specific acquisition,
+Barsmith wrapper workflows accept CSV input. Vendor-specific acquisition,
 stitching, adjustment, and validation are intentionally outside the public
-repository.
+framework repository.
 
 ## Raw OHLCV Input
 
@@ -14,7 +14,7 @@ The built-in `comb` preparation path expects these columns:
 - `low`
 - `close`
 
-Volume is optional for the public target. Timestamps should be parseable and
+Volume is optional for the example target. Timestamps should be parseable and
 stable across reruns. Keep source files outside Git when they contain real
 market data.
 
@@ -29,7 +29,7 @@ columns plus target columns:
 - `<target>_exit_i`
 - `<target>_risk` when contract sizing needs realized stop distance
 
-For the public target:
+For the example target:
 
 - `atr_tp_atr_stop`
 - `rr_atr_tp_atr_stop`

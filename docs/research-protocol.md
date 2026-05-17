@@ -95,7 +95,7 @@ Lockbox mode is deliberately restrictive. It accepts exactly one formula, disabl
 Create a protocol file before discovery:
 
 ```bash
-barsmith protocol init \
+barsmith-example protocol init \
   --output research_protocol.json \
   --dataset-id es_30m_official_v2 \
   --target atr_tp_atr_stop \
@@ -166,7 +166,7 @@ Forward-test registry records store formula hashes and decision metadata instead
 Run discovery on the pre window only:
 
 ```bash
-barsmith comb \
+barsmith-example comb \
   --csv data/es_30m_official_v2.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -180,7 +180,7 @@ barsmith comb \
 Run holdout confirmation through the strict selection workflow:
 
 ```bash
-barsmith select validate \
+barsmith-example select validate \
   --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/discovery_pre_2024_12_31 \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
   --target atr_tp_atr_stop \
@@ -201,7 +201,7 @@ Review `reports/selection.md` first. Treat `diagnostic_top_post_formula_sha256` 
 Run lockbox once with the selected formula:
 
 ```bash
-barsmith select lockbox \
+barsmith-example select lockbox \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v2/full_prepared/barsmith_prepared.csv \
   --formulas runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v2/2024-12-31/holdout_confirm/selected_formulas.txt \
   --target atr_tp_atr_stop \

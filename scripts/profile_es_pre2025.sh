@@ -22,7 +22,7 @@ run_case () {
 
   echo
   echo "== Running Barsmith: direction=${direction}, max-depth=${depth}, run-id=${label} =="
-  time cargo run --release -p barsmith -- \
+  time cargo run --release -p barsmith-example -- \
     comb \
     --csv "$DATA" \
     --direction "$direction" \

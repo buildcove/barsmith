@@ -1,8 +1,8 @@
 use anyhow::Result;
 use barsmith_core::config::Direction;
-use barsmith_targets::TargetRegistry;
+use barsmith_target_kit::TargetRegistry;
 
-pub(crate) use barsmith_targets::targets::registry::normalize_target;
+pub(crate) use barsmith_target_kit::targets::registry::normalize_target;
 
 pub(crate) fn inferred_stop_distance_column_with_registry(
     target: &str,

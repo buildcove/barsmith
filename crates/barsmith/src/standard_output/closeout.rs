@@ -5,7 +5,7 @@ use anyhow::{Context, Result, anyhow};
 use barsmith_core::config::Config;
 use barsmith_core::formula_eval::{FormulaEvaluationReport, FormulaResult};
 use barsmith_core::storage::{ResultQuery, ResultRankBy, ResultRow, query_result_store};
-use barsmith_targets::TargetRegistry;
+use barsmith_target_kit::TargetRegistry;
 
 use crate::cli::EvalFormulasArgs;
 

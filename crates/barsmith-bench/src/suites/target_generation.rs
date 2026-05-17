@@ -25,7 +25,7 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
         },
         args,
         || {
-            barsmith_targets::benchmark_atr_tp_atr_stop_checksum(rows, repeats);
+            barsmith_target_kit::benchmark_atr_bracket_checksum(rows, repeats);
             Ok(rows.saturating_mul(repeats) as u64)
         },
     )?])

@@ -41,7 +41,7 @@ checksums, summary, and log files are always written.
 Use `barsmith results` instead of opening DuckDB manually:
 
 ```bash
-barsmith results \
+barsmith-example results \
   --output-dir runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/example \
   --direction long \
   --target atr_tp_atr_stop \

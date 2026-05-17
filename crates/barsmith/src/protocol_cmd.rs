@@ -92,5 +92,5 @@ fn fmt_date(date: Option<chrono::NaiveDate>) -> String {
 }
 
 fn normalize_target(target: &str) -> String {
-    barsmith_targets::targets::registry::normalize_target(target)
+    barsmith_target_kit::targets::registry::normalize_target(target)
 }

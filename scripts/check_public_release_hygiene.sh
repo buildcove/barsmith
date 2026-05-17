@@ -23,8 +23,39 @@ if ! grep -q 'name = "barsmith"' crates/barsmith/Cargo.toml; then
   fail "public binary package must be named barsmith"
 fi
 
-if rg --line-number --glob '!scripts/check_public_release_hygiene.sh' 'barsmith-private' Cargo.toml crates .github scripts docs README.md; then
+for required in \
+  LICENSE-APACHE \
+  CONTRIBUTING.md \
+  SECURITY.md \
+  CHANGELOG.md \
+  deny.toml \
+  .github/PULL_REQUEST_TEMPLATE.md \
+  .github/ISSUE_TEMPLATE/bug_report.md \
+  .github/ISSUE_TEMPLATE/feature_request.md \
+  .github/ISSUE_TEMPLATE/performance_regression.md \
+  .github/ISSUE_TEMPLATE/docs_issue.md; do
+  if [[ ! -f "$required" ]]; then
+    fail "missing open-source readiness file: $required"
+  fi
+done
+
+if rg --line-number 'license = "MIT"' Cargo.toml crates example templates; then
+  fail "public package license metadata must be Apache-2.0"
+fi
+
+if rg --line-number \
+  --glob '!**/target/**' \
+  --glob '!scripts/check_public_release_hygiene.sh' \
+  'barsmith-private' Cargo.toml crates .github scripts docs README.md; then
   fail "public repo must not reference private package names or private repo names"
+fi
+
+if rg --fixed-strings --line-number \
+  --glob '!**/target/**' \
+  --glob '!Cargo.lock' \
+  --glob '!scripts/check_public_release_hygiene.sh' \
+  -- 'barsmith-indicators' .; then
+  fail "removed indicator crate leaked into public source"
 fi
 
 private_terms=(
@@ -40,7 +71,11 @@ private_terms=(
 )
 
 for term in "${private_terms[@]}"; do
-  if rg --fixed-strings --line-number --glob '!target/**' --glob '!Cargo.lock' --glob '!scripts/check_public_release_hygiene.sh' -- "$term" .; then
+  if rg --fixed-strings --line-number \
+    --glob '!**/target/**' \
+    --glob '!Cargo.lock' \
+    --glob '!scripts/check_public_release_hygiene.sh' \
+    -- "$term" .; then
     fail "private or removed term leaked into the public source: $term"
   fi
 done
@@ -56,7 +91,9 @@ while IFS= read -r path; do
   esac
 done < <(git ls-files)
 
-cargo test -p barsmith-targets public_registry_exposes_only_atr_tp_atr_stop
+cargo test -p barsmith-target-kit framework_registry_has_no_targets
+cargo test -p barsmith-example-targets atr_example_boolean_catalog_is_the_public_demo_surface
+scripts/check_consumer_template.sh
 
 if [[ "$failed" -ne 0 ]]; then
   exit 1

@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 INSTALL_ROOT="${BARSMITH_INSTALL_SMOKE_ROOT:-$ROOT/target/install-smoke}"
 SOURCE="${BARSMITH_INSTALL_SMOKE_SOURCE:-git}"
+PACKAGE="${BARSMITH_INSTALL_SMOKE_PACKAGE:-barsmith-example}"
 
 rm -rf "$INSTALL_ROOT"
 mkdir -p "$INSTALL_ROOT"
@@ -12,14 +13,14 @@ case "$SOURCE" in
   git)
     cargo install \
       --git "file://$ROOT" \
-      -p barsmith \
+      -p "$PACKAGE" \
       --locked \
       --root "$INSTALL_ROOT" \
       --force
     ;;
   path)
     cargo install \
-      --path "$ROOT/crates/barsmith" \
+      --path "$ROOT/$(if [[ "$PACKAGE" == "barsmith-example" ]]; then echo "example/crates/barsmith-example"; else echo "crates/$PACKAGE"; fi)" \
       --locked \
       --root "$INSTALL_ROOT" \
       --force
@@ -30,5 +31,5 @@ case "$SOURCE" in
     ;;
 esac
 
-"$INSTALL_ROOT/bin/barsmith" --help >/dev/null
-echo "Install smoke passed: $INSTALL_ROOT/bin/barsmith"
+"$INSTALL_ROOT/bin/$PACKAGE" --help >/dev/null
+echo "Install smoke passed: $INSTALL_ROOT/bin/$PACKAGE"

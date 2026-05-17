@@ -1,15 +1,15 @@
 [workspace]
 members = [
     "crates/barsmith-core",
-    "crates/barsmith-indicators",
-    "crates/barsmith-targets",
+    "crates/barsmith-target-kit",
     "crates/barsmith",
-    "crates/barsmith-bench"
+    "crates/barsmith-bench",
+    "example/crates/barsmith-example",
+    "example/crates/barsmith-example-targets"
 ]
 default-members = [
     "crates/barsmith-core",
-    "crates/barsmith-indicators",
-    "crates/barsmith-targets",
+    "crates/barsmith-target-kit",
     "crates/barsmith"
 ]
 resolver = "2"

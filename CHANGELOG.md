@@ -22,8 +22,8 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 - Added holdout-aware formula selection artifacts (`selection_report.json`, `selection_decisions.csv`, `selected_formulas.txt`, and `reports/selection.md`) with pre-ranked/post-confirmed defaults.
 - Added `results --export-formulas` for feeding stored combination results directly into `eval-formulas`, with metadata comments that call out the discovery/pre-only requirement for holdout-safe research.
 - Added strict research protocol manifests, formula-export provenance sidecars, validation/lockbox/live-shadow stages, lockbox rerun tracking, overfit diagnostics, and execution stress reports.
-- Removed the split preparation model and made `barsmith_targets` the single supported `comb` strategy/target path.
-- Added `barsmith-indicators` for reusable Polars-free indicator and rolling-window math shared by `barsmith_targets` targets.
+- Removed the split preparation model and made `barsmith_target_kit` the single supported `comb` strategy/target path.
+- Moved trading indicators and feature blocks out of public framework crates; public examples now own educational indicators, and wrapper/private crates own production indicators.
 - Split large private unit-test modules out of production files to improve maintainability without changing runtime behavior.
 - Expanded open-source documentation for stability, testing, performance review, migration, and contributor workflows.
 - Documented first-party unsafe Rust usage and review policy.
@@ -38,7 +38,7 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 - Added the `comb-eval` hard-gate benchmark and optimized combination search with faster rank/unrank arithmetic, inline index storage, reusable batch buffers, and a precomputed trade gate for evaluator scans.
 - Added `scripts/performance_gate.sh` as the default synthetic hard-gate benchmark wrapper and made `benchmark_smoke.sh` a suite-aware, build-once review-only throughput check.
 - Removed the benchmark runner's internal Cargo-build fallback for CLI suites; scripts now build release binaries explicitly before timing.
-- Moved the larger CLI dry-run parity test into the CLI test package to avoid nested `cargo run` rebuilds from `barsmith_targets` tests.
+- Moved the larger CLI dry-run parity test into the CLI test package to avoid nested `cargo run` rebuilds from `barsmith_target_kit` tests.
 - Hardened several non-hot-path runtime boundaries by returning contextual errors for writer/subset-saver thread failures and removing avoidable unwraps from storage, subset-cache decoding, and finite-float sorting helpers.
 - Added targeted `comb-depth5` and `target-generation` benchmark suites, depth-5 SIMD scan dispatch, fixed-depth scalar bitset coverage, small-mask support sorting, and target-generation parity tests for performance-sensitive refactors.
 - Added the strict `select validate`, `select lockbox`, and `select explain` workflow for protocol-bound formula selection, including institutional/exploratory presets, source search accounting, workflow statuses, docs, smoke tests, and a review-only `select-validate` benchmark suite.

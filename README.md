@@ -3,13 +3,27 @@
 High-performance Rust tooling for feature-combination research over OHLCV bars.
 
 Barsmith is built for long local runs where deterministic enumeration, safe
-resume, and predictable throughput matter. The public repository exposes one
-first-party target, `atr_tp_atr_stop`, and keeps vendor-specific data
-maintenance plus proprietary research extensions outside the public source tree.
+resume, persistent logs, and predictable throughput matter. The framework is
+target-agnostic: concrete targets live in wrapper crates that provide a static
+`TargetRegistry`. The public repository includes an `example/` wrapper with the
+sample `atr_tp_atr_stop` target; proprietary targets, indicators, data tools,
+and real run artifacts belong in a separate private repository.
 
 ## Install
 
-Recommended GitHub-tag install:
+Install the example target binary from a GitHub tag:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo install \
+  --git https://github.com/latentedge/barsmith \
+  --tag v0.1.0-alpha.1 \
+  -p barsmith-example \
+  --locked \
+  --force
+```
+
+Install the target-agnostic framework binary only when you are building your own
+wrapper:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo install \
@@ -20,23 +34,14 @@ RUSTFLAGS="-C target-cpu=native" cargo install \
   --force
 ```
 
-Local development install:
-
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo install \
-  --path crates/barsmith \
-  --locked \
-  --force
-```
-
-`target-cpu=native` is the default performance recommendation. Use a portable
-CPU target only when you intentionally distribute one binary across different
-CPU generations.
+`target-cpu=native` is the default performance recommendation for this project.
+Use a portable CPU target only when you intentionally distribute one binary
+across different CPU generations.
 
 Confirm the installed binary and release metadata:
 
 ```bash
-barsmith --version
+barsmith-example --version
 ```
 
 ## Quickstart
@@ -44,7 +49,7 @@ barsmith --version
 Dry-run against the synthetic sample dataset:
 
 ```bash
-cargo run --release -p barsmith -- comb \
+cargo run --release -p barsmith-example -- comb \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -60,7 +65,7 @@ cargo run --release -p barsmith -- comb \
 Run a small real exploration:
 
 ```bash
-cargo run --release -p barsmith -- comb \
+cargo run --release -p barsmith-example -- comb \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -77,7 +82,7 @@ cargo run --release -p barsmith -- comb \
 Query stored results:
 
 ```bash
-cargo run --release -p barsmith -- results \
+cargo run --release -p barsmith-example -- results \
   --output-dir runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/quickstart_real \
   --direction long \
   --target atr_tp_atr_stop \
@@ -111,13 +116,9 @@ Full artifacts and logs are ignored by Git because they can contain private
 market data, private formulas, and large generated files. Public source may keep
 only synthetic examples under `runs/registry/examples/`.
 
-## Supported Public Target
+## Example Target
 
-The public binary supports exactly one first-party target:
-
-- `atr_tp_atr_stop`
-
-This target emits:
+The example wrapper supports `atr_tp_atr_stop`. It emits:
 
 - `atr_tp_atr_stop`
 - `rr_atr_tp_atr_stop`
@@ -129,16 +130,16 @@ For contract sizing, `atr_tp_atr_stop_risk` is the realized stop distance after
 asset tick rounding. That keeps contract counts, fees, equity, drawdown, and
 Calmar aligned with the same risk used by target generation.
 
-Run long and short searches separately. `--direction both` is rejected for the
-canonical public target because one target column cannot honestly represent a
-combined long+short strategy.
+Run long and short searches separately. `--direction both` is rejected for this
+canonical target because one target column cannot honestly represent a combined
+long+short strategy.
 
 ## Formula Evaluation
 
 Evaluate formulas against a prepared dataset:
 
 ```bash
-cargo run --release -p barsmith -- eval-formulas \
+cargo run --release -p barsmith-example -- eval-formulas \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/quickstart_real/barsmith_prepared.csv \
   --formulas formulas.txt \
   --target atr_tp_atr_stop \
@@ -159,21 +160,25 @@ workflow described in `docs/selection.md`.
 ```text
 crates/
   barsmith-core/        # search, formula evaluation, storage, run identity
-  barsmith-indicators/  # reusable slice-based indicator kernels
-  barsmith-targets/     # public target registry and preparation API
-  barsmith/             # public CLI binary and reusable CLI entrypoint
+  barsmith-target-kit/  # target registry, feature-block API, target helpers
+  barsmith/             # target-agnostic CLI library and framework binary
   barsmith-bench/       # benchmark and regression gate
+
+example/
+  crates/barsmith-example/          # sample CLI wrapper
+  crates/barsmith-example-targets/  # sample target registry and feature ranges
 ```
 
-Private targets, private indicators, private data maintenance, and historical
-run artifacts belong in a separate private repository. Public crates must never
-depend on private crates.
+Public framework crates do not ship trading indicators. The example target owns
+its small educational indicator/feature blocks under `example/`; private or
+third-party wrappers own their own indicators, features, target ranges, and run
+artifacts. Public crates must never depend on private crates.
 
-Companion repositories can provide their own static `TargetRegistry` and call
-`barsmith::run_with_registry(...)` from a private wrapper binary. Target
-registration happens before preparation and catalog generation; the evaluator
-still receives plain prepared columns, so extension support does not add
-dispatch overhead to the search hot path.
+Companion repositories provide their own static `TargetRegistry` and call
+`barsmith::run_with_registry(...)` from a wrapper binary. Target registration
+happens before preparation and catalog generation; the evaluator still receives
+plain prepared columns, so extension support does not add dispatch overhead to
+the search hot path.
 
 ## Development Gate
 
@@ -185,6 +190,7 @@ cargo check --workspace --all-targets
 cargo test --workspace --all-targets
 scripts/check_stale_cli_flags.sh
 scripts/check_public_release_hygiene.sh
+scripts/check_consumer_template.sh
 scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
@@ -203,10 +209,14 @@ for production readiness.
 - `docs/quickstart.md`: first run and install paths
 - `docs/cli.md`: command reference
 - `docs/data-contract.md`: raw and prepared CSV schema
-- `docs/targets.md`: public target and extension boundaries
+- `docs/targets.md`: target extension boundary and example target
+- `docs/extensions.md`: wrapper-owned indicators, features, targets, and registries
+- `docs/indicators.md`: indicator ownership boundary
+- `docs/private-extensions.md`: private companion repository guidance
 - `docs/runs.md`: long-running experiments and resume
 - `docs/selection.md`: choosing formulas without leaking holdout signal
 - `docs/performance.md`: build and benchmark policy
+- `docs/api-stability.md`: API stability tiers before a stable release
 - `docs/architecture.md`: crate boundaries
 - `docs/testing.md`: validation matrix
 - `docs/unsafe.md`: first-party unsafe Rust inventory

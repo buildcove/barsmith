@@ -34,9 +34,9 @@ echo "== Barsmith golden smoke =="
 echo "csv=$CSV"
 echo "out=$OUT_ROOT"
 
-cargo build --release -p barsmith
+cargo build --release -p barsmith-example
 
-target/release/barsmith \
+target/release/barsmith-example \
   comb \
   --csv "$CSV" \
   --direction long \
@@ -57,7 +57,7 @@ target/release/barsmith \
 test -f "$DRY_OUT/barsmith_prepared.csv"
 test -f "$DRY_OUT/command.json"
 
-target/release/barsmith \
+target/release/barsmith-example \
   comb \
   --csv "$CSV" \
   --direction long \
@@ -89,7 +89,7 @@ test -f "$RUN_OUT/cumulative.duckdb"
 find "$RUN_OUT/results_parquet" -name 'part-*.parquet' -type f | grep -q .
 grep -q '"run_identity_hash"' "$RUN_OUT/run_manifest.json"
 
-target/release/barsmith \
+target/release/barsmith-example \
   results \
   --output-dir "$RUN_OUT" \
   --direction long \
@@ -97,7 +97,7 @@ target/release/barsmith \
   --min-samples 25 \
   --limit 3 >/dev/null
 
-target/release/barsmith \
+target/release/barsmith-example \
   comb \
   --csv "$CSV" \
   --direction long \
@@ -118,7 +118,7 @@ target/release/barsmith \
   --top-k 3 \
   --ack-new-df
 
-target/release/barsmith \
+target/release/barsmith-example \
   eval-formulas \
   --prepared "$FORMULA_PREPARED" \
   --formulas "$FORMULA_FILE" \

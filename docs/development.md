@@ -10,6 +10,7 @@ cargo check --workspace --all-targets
 cargo test --workspace --all-targets
 scripts/check_stale_cli_flags.sh
 scripts/check_public_release_hygiene.sh
+scripts/check_consumer_template.sh
 scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
@@ -27,15 +28,16 @@ Use the default `git` source mode on committed release candidates.
 - Keep comments human and useful; remove comments that repeat the code.
 - Keep hot paths allocation-aware and benchmarked.
 - Prefer target-owned feature ranges.
-- Keep reusable indicator math in `crates/barsmith-indicators`.
-- Keep public target code in `crates/barsmith-targets`.
+- Keep indicator and feature logic in the wrapper target crate that owns it.
+- Keep target-kit reusable, target-agnostic, and free of trading indicators.
+- Keep concrete public examples under `example/`.
 - Keep private research and real artifacts outside this public repository.
 
 ## Extension Checks
 
 When changing the target API, validate both sides of the boundary:
 
-- Public: `cargo test -p barsmith-targets custom_registry`
+- Public: `cargo test -p barsmith-target-kit custom_registry`
 - Private companion workspace: `cargo test --workspace --all-targets`
 
 The public test proves an external static registry can prepare a target and

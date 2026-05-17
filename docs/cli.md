@@ -1,13 +1,15 @@
 # CLI
 
-The public binary is `barsmith`.
+Use a wrapper binary for real target work. The public repository ships the
+sample wrapper as `barsmith-example`; the framework binary `barsmith` has no
+configured targets by default.
 
 ```bash
-barsmith --help
-barsmith comb --help
-barsmith eval-formulas --help
-barsmith results --help
-barsmith select --help
+barsmith-example --help
+barsmith-example comb --help
+barsmith-example eval-formulas --help
+barsmith-example results --help
+barsmith-example select --help
 ```
 
 ## `comb`
@@ -15,7 +17,7 @@ barsmith select --help
 Search feature combinations and write a standard run folder.
 
 ```bash
-barsmith comb \
+barsmith-example comb \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -32,7 +34,7 @@ Important flags:
 
 - `--csv`: raw OHLCV CSV.
 - `--direction`: `long` or `short`.
-- `--target`: public target id. The public binary supports `atr_tp_atr_stop`.
+- `--target`: target id supplied by the wrapper registry.
 - `--dataset-id`: stable dataset label used in output paths.
 - `--run-id`: stable run label. Reuse it only when intentionally resuming.
 - `--max-depth`: maximum formula depth.
@@ -40,7 +42,7 @@ Important flags:
 - `--feature-pairs`: allow feature-to-feature comparisons from the target-owned catalog.
 - `--subset-pruning`: skip higher-depth combinations that contain known dead prefixes.
 - `--position-sizing contracts`: use asset and stop-distance settings for contract sizing.
-- `--stop-distance-column`: explicit risk column. For the public target this defaults to `atr_tp_atr_stop_risk`.
+- `--stop-distance-column`: explicit risk column. The example target defaults to `atr_tp_atr_stop_risk`.
 
 `comb` always writes `barsmith.log` into the run folder.
 
@@ -49,7 +51,7 @@ Important flags:
 Query a completed or partial `comb` run.
 
 ```bash
-barsmith results \
+barsmith-example results \
   --output-dir runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/example \
   --direction long \
   --target atr_tp_atr_stop \
@@ -64,7 +66,7 @@ Use `--export-formulas formulas.txt` when feeding stored formulas into
 Evaluate ranked formulas on a prepared dataset.
 
 ```bash
-barsmith eval-formulas \
+barsmith-example eval-formulas \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/example/barsmith_prepared.csv \
   --formulas formulas.txt \
   --target atr_tp_atr_stop \
@@ -82,7 +84,7 @@ Add `--plot --plot-mode combined` to write PNG equity plots.
 Validate candidates from a discovery run without manually copying formulas.
 
 ```bash
-barsmith select validate \
+barsmith-example select validate \
   --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/example \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/example/barsmith_prepared.csv \
   --target atr_tp_atr_stop \

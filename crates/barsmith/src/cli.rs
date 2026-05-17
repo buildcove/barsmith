@@ -18,8 +18,8 @@ use barsmith_core::formula_eval::{EquityCurveWindowSelection, FrsScope, RankBy};
 use barsmith_core::protocol::ResearchStage;
 use barsmith_core::selection::{SelectionMode, SelectionPreset};
 #[cfg(test)]
-use barsmith_targets::PUBLIC_TARGET_REGISTRY;
-use barsmith_targets::TargetRegistry;
+use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY as TEST_TARGET_REGISTRY;
+use barsmith_target_kit::TargetRegistry;
 
 pub const DEFAULT_CAPITAL_DOLLAR: f64 = 100_000.0;
 pub const DEFAULT_RISK_PCT_PER_TRADE: f64 = 1.0;
@@ -103,7 +103,7 @@ pub struct SelectValidateArgs {
     #[arg(long = "prepared", value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     pub prepared_path: PathBuf,
 
-    #[arg(long, default_value = "atr_tp_atr_stop")]
+    #[arg(long)]
     pub target: String,
 
     #[arg(long, default_value = "long")]
@@ -326,7 +326,7 @@ pub struct SelectLockboxArgs {
     #[arg(long = "formulas", value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     pub formulas_path: PathBuf,
 
-    #[arg(long, default_value = "atr_tp_atr_stop")]
+    #[arg(long)]
     pub target: String,
 
     #[arg(long = "cutoff", default_value = "2024-12-31")]
@@ -528,7 +528,7 @@ pub struct EvalFormulasArgs {
     pub formulas_path: PathBuf,
 
     /// Target column name in the prepared CSV
-    #[arg(long, default_value = "atr_tp_atr_stop")]
+    #[arg(long)]
     pub target: String,
 
     /// Research stage for strict overfit-resistant workflows.
@@ -917,7 +917,7 @@ pub struct ResultsArgs {
     #[arg(long, default_value = "long")]
     pub direction: DirectionValue,
 
-    #[arg(long, default_value = "atr_tp_atr_stop")]
+    #[arg(long)]
     pub target: String,
 
     #[arg(long = "min-samples", default_value_t = 500)]
@@ -970,7 +970,7 @@ pub struct CombArgs {
     pub direction: DirectionValue,
 
     /// Target generator identifier
-    #[arg(long, default_value = "atr_tp_atr_stop")]
+    #[arg(long)]
     pub target: String,
 
     /// Root directory for standardized run folders.
@@ -1229,7 +1229,7 @@ impl Cli {
 impl CombArgs {
     #[cfg(test)]
     pub fn into_config(self, output_dir: PathBuf) -> Result<Config> {
-        self.into_config_with_registry(output_dir, PUBLIC_TARGET_REGISTRY)
+        self.into_config_with_registry(output_dir, TEST_TARGET_REGISTRY)
     }
 
     pub fn into_config_with_registry(

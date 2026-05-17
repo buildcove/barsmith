@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
-use barsmith_targets::{
+use barsmith_target_kit::{
     CustomPipelineOptions, PUBLIC_TARGET_REGISTRY, TargetRegistry,
     run_custom_pipeline_with_options_and_registry,
 };
@@ -192,8 +192,17 @@ fn log_invocation(log_file: Option<&PathBuf>) {
     }
 
     if argv.len() >= 2 {
+        let package = argv
+            .first()
+            .and_then(|arg| {
+                std::path::Path::new(arg)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+            })
+            .filter(|name| *name == "barsmith-example")
+            .unwrap_or("barsmith");
         tracing::info!(
-            "cargo_repro_command=cargo run --release -p barsmith -- {}",
+            "cargo_repro_command=cargo run --release -p {package} -- {}",
             argv[1..].join(" ")
         );
     }

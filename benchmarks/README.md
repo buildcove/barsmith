@@ -45,10 +45,10 @@ Additional targeted suites are available for performance-sensitive areas that ar
 Run the broader local suite:
 
 ```bash
-cargo build --release -p barsmith-bench -p barsmith
+cargo build --release -p barsmith-bench -p barsmith-example
 target/release/barsmith-bench run \
   --suite all \
-  --barsmith-bin target/release/barsmith \
+  --barsmith-bin target/release/barsmith-example \
   --samples 7 \
   --out target/barsmith-bench/all-current.json
 ```

@@ -91,7 +91,7 @@ pub(crate) fn rank_by_label(rank_by: ResultRankBy) -> &'static str {
 }
 
 pub(crate) fn normalize_target(target: &str) -> String {
-    barsmith_targets::targets::registry::normalize_target(target)
+    barsmith_target_kit::targets::registry::normalize_target(target)
 }
 
 fn print_result_row(rank: usize, row: &ResultRow) {

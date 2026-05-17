@@ -10,7 +10,9 @@ cd "$ROOT_DIR"
 
 echo "== Rust: core tests =="
 cargo test -p barsmith-core --tests
-cargo test -p barsmith-targets --tests
+cargo test -p barsmith-target-kit --tests
+cargo test -p barsmith-example-targets --tests
+cargo test -p barsmith-example --tests
 
 echo
 echo "All parity checks completed."

@@ -6,7 +6,7 @@
 RUSTFLAGS="-C target-cpu=native" cargo install \
   --git https://github.com/latentedge/barsmith \
   --tag v0.1.0-alpha.1 \
-  -p barsmith \
+  -p barsmith-example \
   --locked \
   --force
 ```
@@ -15,7 +15,7 @@ For a local checkout:
 
 ```bash
 RUSTFLAGS="-C target-cpu=native" cargo install \
-  --path crates/barsmith \
+  --path example/crates/barsmith-example \
   --locked \
   --force
 ```
@@ -23,7 +23,7 @@ RUSTFLAGS="-C target-cpu=native" cargo install \
 ## Dry Run
 
 ```bash
-barsmith comb \
+barsmith-example comb \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -39,7 +39,7 @@ barsmith comb \
 ## Small Search
 
 ```bash
-barsmith comb \
+barsmith-example comb \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -56,7 +56,7 @@ barsmith comb \
 ## Query Results
 
 ```bash
-barsmith results \
+barsmith-example results \
   --output-dir runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/quickstart_real \
   --direction long \
   --target atr_tp_atr_stop \
@@ -66,7 +66,7 @@ barsmith results \
 ## Evaluate Formulas
 
 ```bash
-barsmith eval-formulas \
+barsmith-example eval-formulas \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/tiny_sample/quickstart_real/barsmith_prepared.csv \
   --formulas formulas.txt \
   --target atr_tp_atr_stop \

@@ -2,7 +2,7 @@
 
 ## `--stacking-mode no-stacking` Fails
 
-No-stacking needs an integer `<target>_exit_i` column. For the public target the
+No-stacking needs an integer `<target>_exit_i` column. For the example target the
 column is `atr_tp_atr_stop_exit_i`.
 
 ## Resume Is Rejected
@@ -13,7 +13,7 @@ old run folder.
 
 ## Contract Sizing Looks Different From Raw ATR
 
-For the public target, contract sizing uses `atr_tp_atr_stop_risk`, which is
+For the example target, contract sizing uses `atr_tp_atr_stop_risk`, which is
 tick-rounded realized stop distance. That is expected and is more precise than
 raw ATR for contract sizing.
 

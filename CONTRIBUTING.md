@@ -30,6 +30,11 @@ This repo includes committed CSV fixtures under `tests/data/` to keep the test s
 
 - Keep PRs focused and small when possible.
 - Add/adjust tests for behavior changes.
+- By submitting a contribution, you agree that it is licensed under
+  Apache-2.0, the same license as the public Barsmith repository.
+- Do not copy code from another project unless the license is compatible and
+  the provenance is documented in the PR. Add or update `NOTICE` only when the
+  included material requires it.
 - Prefer clear error messages over panics in runtime paths.
 - Avoid committing large datasets, logs, or generated outputs.
 - Keep `comb` examples on canonical flag names; do not reintroduce legacy aliases.

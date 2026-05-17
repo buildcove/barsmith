@@ -1,0 +1,15 @@
+[package]
+name = "my-barsmith"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "my-barsmith"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.102"
+barsmith = { path = "../../../../crates/barsmith", version = "0.1.0" }
+my-barsmith-targets = { path = "../my-barsmith-targets", version = "0.1.0" }

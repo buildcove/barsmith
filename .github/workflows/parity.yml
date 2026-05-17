@@ -3,14 +3,16 @@ name: examples
 on:
   push:
     paths:
-      - "crates/barsmith-targets/**"
+      - "crates/barsmith-target-kit/**"
+      - "example/**"
       - "crates/barsmith-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/parity.yml"
   pull_request:
     paths:
-      - "crates/barsmith-targets/**"
+      - "crates/barsmith-target-kit/**"
+      - "example/**"
       - "crates/barsmith-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -41,5 +43,8 @@ jobs:
           toolchain: 1.91.1
           components: rustfmt, clippy
 
-      - name: Run barsmith-targets tests
-        run: cargo test -p barsmith-targets --all-targets
+      - name: Run target-kit and example tests
+        run: |
+          cargo test -p barsmith-target-kit --all-targets
+          cargo test -p barsmith-example-targets --all-targets
+          cargo test -p barsmith-example --all-targets

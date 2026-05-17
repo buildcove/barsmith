@@ -29,7 +29,7 @@ use crate::target_semantics::{
     inferred_stop_distance_column_with_registry, normalize_target,
     reject_ambiguous_direction_label_with_registry,
 };
-use barsmith_targets::TargetRegistry;
+use barsmith_target_kit::TargetRegistry;
 
 pub struct EvalRunResult {
     pub report: FormulaEvaluationReport,

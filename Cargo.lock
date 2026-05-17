@@ -424,7 +424,8 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "barsmith-core",
- "barsmith-targets",
+ "barsmith-example-targets",
+ "barsmith-target-kit",
  "chrono",
  "clap",
  "csv",
@@ -444,7 +445,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "barsmith-core",
- "barsmith-targets",
+ "barsmith-target-kit",
  "chrono",
  "clap",
  "hex",
@@ -478,16 +479,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "barsmith-indicators"
+name = "barsmith-example"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "barsmith",
+ "barsmith-core",
+ "barsmith-example-targets",
+ "tempfile",
+]
 
 [[package]]
-name = "barsmith-targets"
+name = "barsmith-example-targets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "barsmith-core",
- "barsmith-indicators",
+ "barsmith-target-kit",
+ "chrono",
+ "polars",
+ "polars-io",
+ "tempfile",
+]
+
+[[package]]
+name = "barsmith-target-kit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "barsmith-core",
  "chrono",
  "hex",
  "polars",

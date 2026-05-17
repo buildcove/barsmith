@@ -1,16 +1,28 @@
 # Targets
 
-The public binary exposes exactly one target:
+The Barsmith framework has no built-in strategy target. Targets are supplied by
+wrapper crates through a static `TargetRegistry`.
 
-- `atr_tp_atr_stop`
+The public repository includes one example registry:
 
-The registry invariant is tested in
-`crates/barsmith-targets/src/targets/registry.rs`. New public targets should not
-be added casually; they are part of the public research contract.
+```text
+example/crates/barsmith-example-targets/src/
+  lib.rs
+  atr_tp_atr_stop/
+    feature_ranges.json
+    features.rs
+    mod.rs
+```
 
-## Output Columns
+`barsmith-example` is a thin binary that calls:
 
-`atr_tp_atr_stop` emits:
+```rust
+barsmith::run_with_registry(barsmith_example_targets::EXAMPLE_TARGET_REGISTRY);
+```
+
+## Example Target
+
+The example `atr_tp_atr_stop` target emits:
 
 - `atr_tp_atr_stop`
 - `rr_atr_tp_atr_stop`
@@ -24,52 +36,67 @@ is used.
 
 ## Feature Ownership
 
-Target-owned search ranges live with the target:
+Each target owns its search surface:
 
-```text
-crates/barsmith-targets/src/targets/atr_tp_atr_stop/
-  feature_ranges.json
-  features.rs
-  mod.rs
-```
+- boolean feature names
+- continuous feature names
+- feature-pair anchors and pairing rules
+- scalar threshold ranges
+- target output/risk metadata
 
-Shared, reusable indicator math lives in `crates/barsmith-indicators`. The
-indicator crate stays Polars-free and slice-based so it remains fast and easy to
-reuse.
+The framework does not ship trading indicators. Public example indicators live
+under `example/`, and private or third-party wrappers own their production
+indicator modules.
 
 ## Extension Boundary
 
-Public extensions should follow the target folder shape above. Each target owns
-its attach function, feature ranges, direction rules, and default stop-distance
-column when it has one.
+Wrapper repositories should follow the example shape:
 
-Companion repositories can define a static `TargetRegistry` with
-`TargetMetadata::new(...)`, then call:
-
-```rust
-barsmith::run_with_registry(my_registry);
+```text
+crates/<wrapper-cli>/
+crates/<wrapper-targets>/
+  src/indicators/
+  src/features/
+  src/<target-id>/
+    feature_ranges.json
+    features.rs
+    mod.rs
 ```
 
-or, for lower-level workflows:
+Each target module should expose a `TargetMetadata` value. The wrapper target
+crate collects those values into a static registry. `TargetMetadata` includes
+the target's feature blocks, so users can add indicators, numeric features,
+boolean features, ranges, and target attachment without editing framework
+crates:
 
 ```rust
-barsmith_targets::prepare_dataset_with_options_and_registry(..., my_registry);
-barsmith_targets::features::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
+pub const TARGETS: &[TargetMetadata] = &[my_target::METADATA];
+pub const MY_TARGET_REGISTRY: TargetRegistry =
+    TargetRegistry::new(TARGETS, Some(my_target::ID));
+```
+
+Lower-level workflows can call:
+
+```rust
+barsmith_target_kit::prepare_dataset_with_options_and_registry(..., my_registry);
+barsmith_target_kit::features::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
 ```
 
 The registry is used only during preparation and catalog construction. The
-combination evaluator still works on prepared columns and feature descriptors,
-so extension support does not add target dispatch to the hot search path.
+combination evaluator works on prepared columns and feature descriptors, so
+extension support does not add target dispatch to the hot search path.
 
 Proprietary targets and research-only indicators belong in a separate private
-repository that depends on public Barsmith by Git tag. Do not add private target
-IDs, private feature names, data-vendor workflows, or real run artifacts to the
-public repository.
+repository that depends on public Barsmith by Git tag, revision, or local path.
+Do not add private target IDs, private feature names, data-vendor workflows, or
+real run artifacts to the public repository.
 
 ## Target Review Checklist
 
 - Keep the target folder self-contained.
 - Keep feature ranges target-owned.
+- Keep indicator kernels in the wrapper target crate unless they are truly
+  framework-neutral target helpers.
 - Add tests for NaNs, gap opens, same-bar stop/target touches, cutoff exits,
   direction restrictions, and tick rounding where they apply.
 - Hash target feature/range changes through run identity.

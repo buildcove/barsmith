@@ -46,6 +46,9 @@ jobs:
       - name: Lean CLI build without plotting
         run: cargo check -p barsmith --no-default-features
 
+      - name: Example wrapper build
+        run: cargo check -p barsmith-example
+
       - name: Shell script syntax
         run: bash -n scripts/*.sh
 
@@ -54,6 +57,11 @@ jobs:
 
       - name: Public release hygiene
         run: scripts/check_public_release_hygiene.sh
+
+      - name: License and source policy
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses advisories bans sources
 
       - name: Rust tests
         run: cargo test --workspace --all-targets --all-features

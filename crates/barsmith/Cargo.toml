@@ -3,7 +3,7 @@ name = "barsmith"
 version = "0.1.0"
 edition = "2024"
 description = "High-performance Barsmith CLI for feature combination search."
-license = "MIT"
+license = "Apache-2.0"
 repository = "https://github.com/latentedge/barsmith"
 readme = "../../README.md"
 rust-version = "1.85.1"
@@ -28,8 +28,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
 tracing-appender = "0.2.5"
 chrono = { version = "0.4.41", default-features = false, features = ["std"] }
-barsmith_core = { package = "barsmith-core", path = "../barsmith-core", features = ["simd-eval"] }
-barsmith_targets = { package = "barsmith-targets", path = "../barsmith-targets" }
+barsmith_core = { package = "barsmith-core", path = "../barsmith-core", version = "0.1.0", features = ["simd-eval"] }
+barsmith_target_kit = { package = "barsmith-target-kit", path = "../barsmith-target-kit", version = "0.1.0" }
 
 [dev-dependencies]
+barsmith_example_targets = { package = "barsmith-example-targets", path = "../../example/crates/barsmith-example-targets", version = "0.1.0" }
 tempfile = "3.27"

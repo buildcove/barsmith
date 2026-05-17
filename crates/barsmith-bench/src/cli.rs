@@ -53,7 +53,7 @@ pub struct RunArgs {
     #[arg(long = "work-dir", default_value = "target/barsmith-bench/work")]
     pub work_dir: PathBuf,
 
-    /// Existing barsmith binary for CLI suites. If omitted, uses target/release/barsmith.
+    /// Existing target wrapper binary for CLI suites. If omitted, uses target/release/barsmith-example.
     #[arg(long = "barsmith-bin", value_hint = clap::ValueHint::FilePath)]
     pub barsmith_bin: Option<PathBuf>,
 

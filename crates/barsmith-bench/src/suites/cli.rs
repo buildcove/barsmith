@@ -205,7 +205,7 @@ fn ensure_barsmith(args: &RunArgs) -> Result<PathBuf> {
     let binary = default_binary_path();
     if !binary.is_file() {
         return Err(anyhow!(
-            "CLI benchmark suites need an existing barsmith binary. Build it with `cargo build --release -p barsmith` or pass --barsmith-bin; expected default path {}",
+            "CLI benchmark suites need an existing target wrapper binary. Build it with `cargo build --release -p barsmith-example` or pass --barsmith-bin; expected default path {}",
             binary.display(),
         ));
     }
@@ -218,7 +218,7 @@ fn default_binary_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("target"));
     target_dir
         .join("release")
-        .join(format!("barsmith{}", std::env::consts::EXE_SUFFIX))
+        .join(format!("barsmith-example{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn run_select_discovery_fixture(

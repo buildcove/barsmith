@@ -23,7 +23,7 @@ WARMUPS="${BARSMITH_BENCH_WARMUPS:-5}"
 REPORT="${BARSMITH_BENCH_REPORT:-$DEFAULT_REPORT}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
-CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith}"
+CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith-example}"
 
 cd "$ROOT"
 
@@ -61,7 +61,7 @@ bench_args=(
 
 case "$SUITE" in
   all|comb-cli|results-cli|strict-eval|formula-eval|select-validate|selection-workflow)
-    build_args+=(-p barsmith)
+    build_args+=(-p barsmith-example)
     bench_args+=(--barsmith-bin "$CLI_BIN")
     ;;
 esac

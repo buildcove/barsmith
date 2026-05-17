@@ -7,9 +7,8 @@
 //! `PermutationPipeline` entrypoints unless a module's documentation says it is
 //! intended for direct use.
 //!
-//! Keep strategy-specific preparation outside this crate. First-party targets
-//! live in `barsmith_targets`, and reusable indicator math lives in
-//! `barsmith_indicators`.
+//! Keep strategy-specific preparation outside this crate. Wrapper target crates
+//! own indicators, feature blocks, target metadata, and feature ranges.
 
 pub mod asset;
 pub mod backtest;

@@ -12,14 +12,14 @@ formula.
 Inspect the protocol first:
 
 ```bash
-barsmith select explain \
+barsmith-example select explain \
   --protocol research_protocol.json
 ```
 
 Run strict validation from a discovery/pre-only comb run:
 
 ```bash
-barsmith select validate \
+barsmith-example select validate \
   --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
   --target atr_tp_atr_stop \
@@ -46,7 +46,7 @@ candidate artifacts.
 Use `--dry-run` before a long run:
 
 ```bash
-barsmith select validate \
+barsmith-example select validate \
   --source-output-dir runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/pre_2024_12_31_refactor \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
   --target atr_tp_atr_stop \
@@ -61,7 +61,7 @@ barsmith select validate \
 Run lockbox once with the frozen selected formula:
 
 ```bash
-barsmith select lockbox \
+barsmith-example select lockbox \
   --prepared runs/artifacts/comb/atr_tp_atr_stop/long/es_30m_official_v1/full_prepared/barsmith_prepared.csv \
   --formulas runs/artifacts/forward-test/atr_tp_atr_stop/es_30m_official_v1/2024-12-31/validation_2024_12_31/selected_formulas.txt \
   --target atr_tp_atr_stop \
