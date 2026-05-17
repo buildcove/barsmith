@@ -246,3 +246,37 @@ timestamp,open,high,low,close,volume
 
     Ok(())
 }
+
+#[test]
+fn custom_registry_rejects_malformed_numeric_input() -> Result<()> {
+    let temp_dir = tempdir()?;
+    let csv_path = temp_dir.path().join("malformed.csv");
+    fs::write(
+        &csv_path,
+        "\
+timestamp,open,high,low,close,volume
+2024-01-01T00:00:00Z,100.0,101.0,99.5,100.5,1000
+2024-01-01T00:30:00Z,101.0,102.0,100.0,not-a-number,1100
+2024-01-01T01:00:00Z,101.5,102.5,101.0,102.0,1200
+",
+    )?;
+
+    let config = make_config(&csv_path, &temp_dir.path().join("out"));
+    let err = prepare_dataset_with_options_and_registry(
+        &config,
+        PrepareDatasetOptions {
+            drop_nan_rows_in_core: false,
+            ..Default::default()
+        },
+        extension_registry(),
+    )
+    .expect_err("malformed OHLCV values must not be silently converted");
+
+    let message = format!("{err:?}");
+    assert!(
+        message.contains("close") || message.contains("CSV") || message.contains("DataFrame"),
+        "unexpected malformed CSV error: {message}"
+    );
+
+    Ok(())
+}

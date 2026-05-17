@@ -71,7 +71,7 @@ fn generate_threshold_catalog_from_ranges_json_with_registry(
     let dataset_display = dataset_path.display().to_string();
     let df = CsvReadOptions::default()
         .with_has_header(true)
-        .with_ignore_errors(true)
+        .with_ignore_errors(false)
         .try_into_reader_with_file_path(Some(dataset_path.to_path_buf()))
         .with_context(|| format!("unable to initialize CSV reader for {dataset_display}"))?
         .finish()

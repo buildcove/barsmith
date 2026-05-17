@@ -41,7 +41,7 @@ impl ColumnarData {
         let df = CsvReadOptions::default()
             .with_has_header(true)
             .map_parse_options(|options| options.with_try_parse_dates(true))
-            .with_ignore_errors(true)
+            .with_ignore_errors(false)
             .try_into_reader_with_file_path(Some(path.to_path_buf()))
             .with_context(|| format!("Failed to initialize CSV reader for {display_path}"))?
             .finish()

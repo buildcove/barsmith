@@ -4,8 +4,8 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, anyhow};
 use barsmith_core::protocol::{
-    FormulaExportManifest, FormulaExportManifestDraft, ResearchProtocol, ResearchProtocolDraft,
-    ResearchWindow, sha256_file, write_json_pretty,
+    BANNED_FORMULA_POLICY_VERSION, FormulaExportManifest, FormulaExportManifestDraft,
+    ResearchProtocol, ResearchProtocolDraft, ResearchWindow, sha256_file, write_json_pretty,
 };
 use chrono::NaiveDate;
 
@@ -355,6 +355,7 @@ fn write_strict_eval_fixture(protocol_path: &Path, manifest_path: &Path) -> Resu
         source_output_dir_path_sha256: "benchmark-source-path".to_string(),
         source_run_manifest_sha256: None,
         source_run_identity_hash: None,
+        source_catalog_hash: None,
         source_date_start: Some(date(2024, 12, 29)?),
         source_date_end: Some(date(2024, 12, 31)?),
         target: "atr_tp_atr_stop".to_string(),
@@ -370,6 +371,8 @@ fn write_strict_eval_fixture(protocol_path: &Path, manifest_path: &Path) -> Resu
         source_stored_combinations: None,
         formulas_sha256: "benchmark-formula-fixture".to_string(),
         protocol_sha256: Some(protocol_hash),
+        banned_formula_policy_version: BANNED_FORMULA_POLICY_VERSION,
+        target_banned_formula_features: Vec::new(),
     });
     write_json_pretty(manifest_path, &manifest)
 }

@@ -87,6 +87,14 @@ impl TargetFeatureSpec {
         names
     }
 
+    pub fn searchable_numeric_feature_names(self) -> Vec<&'static str> {
+        let mut names = self.pairwise_declared_feature_names();
+        names.extend_from_slice(self.continuous_features);
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     pub fn allowed_partners_for(self, feature: &str) -> Vec<&'static str> {
         let rule = self.find_pairwise_rule(feature);
         let mut partners: Vec<&'static str> = Vec::new();
@@ -142,6 +150,7 @@ pub struct TargetMetadata {
     pub feature_ranges_json: &'static str,
     pub feature_spec: TargetFeatureSpec,
     pub feature_blocks: &'static [FeatureBlock],
+    pub banned_formula_features: &'static [&'static str],
     attach: TargetAttachFn,
 }
 
@@ -162,8 +171,14 @@ impl TargetMetadata {
             feature_ranges_json,
             feature_spec,
             feature_blocks,
+            banned_formula_features: &[],
             attach,
         }
+    }
+
+    pub const fn with_banned_formula_features(mut self, features: &'static [&'static str]) -> Self {
+        self.banned_formula_features = features;
+        self
     }
 }
 
@@ -229,6 +244,12 @@ impl TargetRegistry {
     pub fn feature_ranges_json(self, target: &str) -> Option<&'static str> {
         self.metadata_for(target)
             .map(|metadata| metadata.feature_ranges_json)
+    }
+
+    pub fn banned_formula_features(self, target: &str) -> &'static [&'static str] {
+        self.metadata_for(target)
+            .map(|metadata| metadata.banned_formula_features)
+            .unwrap_or(&[])
     }
 
     pub fn reject_ambiguous_direction(self, target: &str, direction: Direction) -> Result<()> {

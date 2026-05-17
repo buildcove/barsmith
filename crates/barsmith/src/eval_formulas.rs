@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow};
 use barsmith_core::asset::find_asset;
 use barsmith_core::config::PositionSizingMode;
-use barsmith_core::formula::parse_ranked_formulas;
+use barsmith_core::formula::{RankedFormula, parse_ranked_formulas};
 use barsmith_core::formula_eval::{
     FormulaEvalRequest, FormulaEvaluationReport, FormulaResult, FormulaWindowReport,
     equity_curve_rows, run_formula_evaluation,
@@ -12,8 +12,8 @@ use barsmith_core::formula_eval::{
 use barsmith_core::frs::{ForwardRobustnessComponents, FrsOptions};
 use barsmith_core::overfit::OverfitOptions;
 use barsmith_core::protocol::{
-    FormulaExportManifest, ResearchProtocol, ResearchStage, load_json,
-    validate_strict_research_inputs,
+    BANNED_FORMULA_POLICY_VERSION, FormulaExportManifest, ResearchProtocol, ResearchStage,
+    load_json, validate_strict_research_inputs,
 };
 use barsmith_core::selection::{
     RejectionReason, SelectionDecision, SelectionPolicy, SelectionReport,
@@ -21,6 +21,7 @@ use barsmith_core::selection::{
 use barsmith_core::stress::StressOptions;
 use chrono::NaiveDate;
 use serde::Serialize;
+use tracing::warn;
 
 use crate::cli::EvalFormulasArgs;
 #[cfg(feature = "plotting")]
@@ -167,6 +168,18 @@ fn build_request_with_registry(
         .map(load_json)
         .transpose()?;
     let target = normalize_target(&args.target);
+    validate_formula_feature_policy(
+        args.allow_banned_formula_features,
+        registry,
+        &target,
+        &formulas,
+    )?;
+    validate_formula_manifest_feature_policy(
+        args.allow_banned_formula_features,
+        registry,
+        &target,
+        formula_manifest.as_ref(),
+    )?;
     reject_ambiguous_direction_label_with_registry(
         &target,
         protocol
@@ -303,6 +316,137 @@ fn build_request_with_registry(
             min_expectancy: args.stress_min_expectancy,
         }),
     })
+}
+
+fn validate_formula_feature_policy(
+    allow_banned_formula_features: bool,
+    registry: TargetRegistry,
+    target: &str,
+    formulas: &[RankedFormula],
+) -> Result<()> {
+    let banned_features = registry.banned_formula_features(target);
+    if banned_features.is_empty() {
+        return Ok(());
+    }
+
+    let offenders = find_banned_formula_references(formulas, banned_features);
+    if offenders.is_empty() {
+        return Ok(());
+    }
+
+    if allow_banned_formula_features {
+        warn!(
+            target,
+            banned_features = ?banned_features,
+            offenders = ?offenders,
+            "Evaluating formulas with target-declared banned features for historical audit"
+        );
+        return Ok(());
+    }
+
+    let examples = offenders
+        .iter()
+        .take(5)
+        .map(|offender| {
+            format!(
+                "Rank {} references '{}' in `{}`",
+                offender.rank, offender.feature, offender.expression
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let more = offenders.len().saturating_sub(5);
+    let suffix = if more > 0 {
+        format!("; plus {more} more")
+    } else {
+        String::new()
+    };
+
+    Err(anyhow!(
+        "Formula file references target-banned features for '{target}': {examples}{suffix}. \
+        Regenerate formulas with the current target feature catalog, or pass \
+        --allow-banned-formula-features only for historical audit runs."
+    ))
+}
+
+fn validate_formula_manifest_feature_policy(
+    allow_banned_formula_features: bool,
+    registry: TargetRegistry,
+    target: &str,
+    manifest: Option<&FormulaExportManifest>,
+) -> Result<()> {
+    let banned_features = registry.banned_formula_features(target);
+    if banned_features.is_empty() {
+        return Ok(());
+    }
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+
+    let mut expected = banned_features.to_vec();
+    expected.sort_unstable();
+    let mut actual = manifest
+        .target_banned_formula_features
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    actual.sort_unstable();
+
+    if manifest.banned_formula_policy_version == BANNED_FORMULA_POLICY_VERSION && actual == expected
+    {
+        return Ok(());
+    }
+
+    if allow_banned_formula_features {
+        warn!(
+            target,
+            manifest_policy_version = manifest.banned_formula_policy_version,
+            expected_policy_version = BANNED_FORMULA_POLICY_VERSION,
+            manifest_banned_features = ?actual,
+            expected_banned_features = ?expected,
+            "Evaluating formulas from a manifest with stale banned-feature metadata for historical audit"
+        );
+        return Ok(());
+    }
+
+    Err(anyhow!(
+        "Formula export manifest for '{target}' does not match the current banned-feature policy. \
+        Re-export formulas from a current discovery run, or pass --allow-banned-formula-features \
+        only for historical audit runs."
+    ))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BannedFormulaReference<'a> {
+    rank: usize,
+    feature: &'a str,
+    expression: &'a str,
+}
+
+fn find_banned_formula_references<'a>(
+    formulas: &'a [RankedFormula],
+    banned_features: &'static [&'static str],
+) -> Vec<BannedFormulaReference<'a>> {
+    let mut offenders = Vec::new();
+    for formula in formulas {
+        for clause in &formula.clauses {
+            for &feature in banned_features {
+                if clause.left == feature
+                    || clause
+                        .right
+                        .as_deref()
+                        .is_some_and(|right| right == feature)
+                {
+                    offenders.push(BannedFormulaReference {
+                        rank: formula.rank,
+                        feature,
+                        expression: formula.expression.as_str(),
+                    });
+                }
+            }
+        }
+    }
+    offenders
 }
 
 struct EffectiveTrialsResolution {
@@ -923,5 +1067,127 @@ fn format_float(value: f64, decimals: usize) -> String {
         "NaN".to_string()
     } else {
         format!("{value:.decimals$}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use barsmith_core::Config;
+    use barsmith_core::protocol::FormulaExportManifestDraft;
+    use barsmith_target_kit::{
+        FeatureBlock, TargetFeatureSpec, TargetFrame, TargetMetadata, TargetRegistry,
+    };
+
+    const TEST_TARGET: &str = "policy_probe";
+    const TEST_FEATURE_SPEC: TargetFeatureSpec =
+        TargetFeatureSpec::new("", "", &[], &[], &[], &[], &[]);
+    const TEST_FEATURE_BLOCKS: &[FeatureBlock] = &[];
+    static TEST_TARGETS: [TargetMetadata; 1] = [TargetMetadata::new(
+        TEST_TARGET,
+        true,
+        None,
+        "{}",
+        TEST_FEATURE_SPEC,
+        TEST_FEATURE_BLOCKS,
+        attach_policy_probe,
+    )
+    .with_banned_formula_features(&["future_rank_score"])];
+
+    fn test_registry() -> TargetRegistry {
+        TargetRegistry::new(&TEST_TARGETS, Some(TEST_TARGET))
+    }
+
+    fn attach_policy_probe(_: &mut TargetFrame<'_>, _: &Config) -> Result<()> {
+        Ok(())
+    }
+
+    fn manifest_with_policy(
+        banned_formula_policy_version: u32,
+        target_banned_formula_features: Vec<String>,
+    ) -> FormulaExportManifest {
+        FormulaExportManifest::from_draft(FormulaExportManifestDraft {
+            source_output_dir_path_sha256: "source".to_string(),
+            source_run_manifest_sha256: None,
+            source_run_identity_hash: None,
+            source_catalog_hash: Some("catalog".to_string()),
+            source_date_start: None,
+            source_date_end: None,
+            target: TEST_TARGET.to_string(),
+            direction: "long".to_string(),
+            rank_by: "calmar-ratio".to_string(),
+            min_sample_size: 1,
+            min_win_rate: 0.0,
+            max_drawdown: 100.0,
+            min_calmar: None,
+            requested_limit: 1,
+            exported_rows: 1,
+            source_processed_combinations: None,
+            source_stored_combinations: None,
+            formulas_sha256: "formulas".to_string(),
+            protocol_sha256: None,
+            banned_formula_policy_version,
+            target_banned_formula_features,
+        })
+    }
+
+    #[test]
+    fn formula_policy_rejects_target_banned_features_by_default() {
+        let formulas = parse_ranked_formulas(
+            "Rank 1: future_rank_score>=0.5 && close>open\nRank 2: close<future_rank_score",
+        )
+        .unwrap();
+
+        let err = validate_formula_feature_policy(false, test_registry(), TEST_TARGET, &formulas)
+            .expect_err("banned formula features should be rejected");
+
+        let message = err.to_string();
+        assert!(message.contains("future_rank_score"), "{message}");
+        assert!(message.contains("Rank 1"), "{message}");
+        assert!(
+            message.contains("--allow-banned-formula-features"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn formula_policy_allows_banned_features_for_historical_audit() {
+        let formulas = parse_ranked_formulas("Rank 1: future_rank_score>=0.5").unwrap();
+
+        validate_formula_feature_policy(true, test_registry(), TEST_TARGET, &formulas).unwrap();
+    }
+
+    #[test]
+    fn manifest_policy_rejects_stale_banned_feature_metadata() {
+        let stale_manifest = manifest_with_policy(0, Vec::new());
+
+        let err = validate_formula_manifest_feature_policy(
+            false,
+            test_registry(),
+            TEST_TARGET,
+            Some(&stale_manifest),
+        )
+        .expect_err("stale formula manifests should be rejected");
+
+        assert!(
+            err.to_string().contains("banned-feature policy"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn manifest_policy_accepts_current_banned_feature_metadata() {
+        let manifest = manifest_with_policy(
+            BANNED_FORMULA_POLICY_VERSION,
+            vec!["future_rank_score".to_string()],
+        );
+
+        validate_formula_manifest_feature_policy(
+            false,
+            test_registry(),
+            TEST_TARGET,
+            Some(&manifest),
+        )
+        .unwrap();
     }
 }

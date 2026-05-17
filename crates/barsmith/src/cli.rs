@@ -543,6 +543,10 @@ pub struct EvalFormulasArgs {
     #[arg(long = "strict-protocol", default_value_t = false)]
     pub strict_protocol: bool,
 
+    /// Evaluate formulas with target-declared banned features for historical audit only.
+    #[arg(long = "allow-banned-formula-features", default_value_t = false)]
+    pub allow_banned_formula_features: bool,
+
     /// Formula export manifest produced by `results --export-formulas`.
     #[arg(
         long = "formula-export-manifest",

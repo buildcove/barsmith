@@ -3,17 +3,18 @@ use std::path::Path;
 
 use anyhow::Result;
 use barsmith_core::protocol::{
-    FormulaExportManifest, FormulaExportManifestDraft, ResearchProtocol, load_json,
-    parse_manifest_date, sha256_file, sha256_text as protocol_sha256_text,
-    validate_protocol_binding, write_json_pretty,
+    BANNED_FORMULA_POLICY_VERSION, FormulaExportManifest, FormulaExportManifestDraft,
+    ResearchProtocol, load_json, parse_manifest_date, sha256_file,
+    sha256_text as protocol_sha256_text, validate_protocol_binding, write_json_pretty,
 };
 use barsmith_core::storage::{
     ResultQuery, ResultRankBy, ResultRow, query_result_store, summarize_result_store,
 };
+use barsmith_target_kit::TargetRegistry;
 
 use crate::cli::ResultsArgs;
 
-pub fn run(args: ResultsArgs) -> Result<()> {
+pub fn run(args: ResultsArgs, registry: TargetRegistry) -> Result<()> {
     let export_formulas = args.export_formulas.clone();
     let export_formula_manifest = args.export_formula_manifest.clone();
     let protocol = args
@@ -56,7 +57,14 @@ pub fn run(args: ResultsArgs) -> Result<()> {
                 .unwrap_or_else(|| Path::new("."))
                 .join("formula_export_manifest.json")
         });
-        export_ranked_formulas(&query, &rows, &path, &manifest_path, protocol.as_ref())?;
+        export_ranked_formulas(
+            &query,
+            &rows,
+            &path,
+            &manifest_path,
+            protocol.as_ref(),
+            registry,
+        )?;
         println!(
             "Research note: use this export only from a discovery/pre-only run before holdout evaluation."
         );
@@ -71,10 +79,11 @@ pub(crate) fn export_ranked_formulas(
     formulas_path: &Path,
     manifest_path: &Path,
     protocol: Option<&ResearchProtocol>,
+    registry: TargetRegistry,
 ) -> Result<FormulaExportManifest> {
     write_ranked_formulas(formulas_path, rows, query)?;
     println!("Ranked formulas written: {}", formulas_path.display());
-    let manifest = build_formula_export_manifest(formulas_path, rows, query, protocol)?;
+    let manifest = build_formula_export_manifest(formulas_path, rows, query, protocol, registry)?;
     write_json_pretty(manifest_path, &manifest)?;
     println!(
         "Formula export manifest written: {}",
@@ -154,6 +163,7 @@ fn build_formula_export_manifest(
     rows: &[ResultRow],
     query: &ResultQuery,
     protocol: Option<&ResearchProtocol>,
+    registry: TargetRegistry,
 ) -> Result<FormulaExportManifest> {
     if let Some(protocol) = protocol {
         validate_protocol_binding(protocol, &query.target, Some(&query.direction))?;
@@ -174,6 +184,11 @@ fn build_formula_export_manifest(
         .and_then(|json| json.get("run_identity_hash"))
         .and_then(|value| value.as_str())
         .map(str::to_string);
+    let source_catalog_hash = source_manifest_json
+        .as_ref()
+        .and_then(|json| json.pointer("/identity/catalog_hash"))
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
     let source_date_start = source_manifest_json
         .as_ref()
         .and_then(|json| json.pointer("/identity/include_date_start"))
@@ -191,6 +206,7 @@ fn build_formula_export_manifest(
             ),
             source_run_manifest_sha256: source_manifest_sha,
             source_run_identity_hash,
+            source_catalog_hash,
             source_date_start,
             source_date_end,
             target: query.target.clone(),
@@ -210,6 +226,12 @@ fn build_formula_export_manifest(
                 .and_then(|summary| summary.stored_combinations),
             formulas_sha256: sha256_file(formulas_path)?,
             protocol_sha256: protocol.map(ResearchProtocol::hash).transpose()?,
+            banned_formula_policy_version: BANNED_FORMULA_POLICY_VERSION,
+            target_banned_formula_features: registry
+                .banned_formula_features(&query.target)
+                .iter()
+                .map(|feature| (*feature).to_string())
+                .collect(),
         },
     ))
 }

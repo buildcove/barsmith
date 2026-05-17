@@ -29,7 +29,7 @@ impl FeatureEngineer {
         let mut df = CsvReadOptions::default()
             .with_infer_schema_length(Some(1024))
             .with_has_header(true)
-            .with_ignore_errors(true)
+            .with_ignore_errors(false)
             .try_into_reader_with_file_path(Some(path.to_path_buf()))
             .with_context(|| format!("Failed to initialize CSV reader for {display_path}"))?
             .finish()
@@ -71,7 +71,49 @@ impl FeatureEngineer {
                 .with_context(|| format!("Feature block '{}' failed", block.name))?;
             frame.validate_block_outputs(block)?;
         }
+        self.validate_searchable_feature_contract(metadata.feature_spec)?;
         Ok(())
+    }
+
+    fn validate_searchable_feature_contract(
+        &self,
+        feature_spec: crate::targets::registry::TargetFeatureSpec,
+    ) -> Result<()> {
+        let mut missing_boolean = Vec::new();
+        let mut invalid_boolean = Vec::new();
+        for &name in feature_spec.boolean_features {
+            match self.frame.column(name) {
+                Ok(series) if series.bool().is_ok() => {}
+                Ok(_) => invalid_boolean.push(name),
+                Err(_) => missing_boolean.push(name),
+            }
+        }
+
+        let mut missing_numeric = Vec::new();
+        let mut invalid_numeric = Vec::new();
+        for name in feature_spec.searchable_numeric_feature_names() {
+            match self.frame.column(name) {
+                Ok(series) if series.cast(&DataType::Float64).is_ok() => {}
+                Ok(_) => invalid_numeric.push(name),
+                Err(_) => missing_numeric.push(name),
+            }
+        }
+
+        if missing_boolean.is_empty()
+            && invalid_boolean.is_empty()
+            && missing_numeric.is_empty()
+            && invalid_numeric.is_empty()
+        {
+            return Ok(());
+        }
+
+        Err(anyhow!(
+            "Target feature contract is invalid. Missing boolean features: {:?}; non-boolean features: {:?}; missing numeric features: {:?}; non-numeric features: {:?}",
+            missing_boolean,
+            invalid_boolean,
+            missing_numeric,
+            invalid_numeric
+        ))
     }
 
     fn drop_rows_with_nan_in_core(

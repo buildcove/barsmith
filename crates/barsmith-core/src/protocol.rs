@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 pub const PROTOCOL_SCHEMA_VERSION: u32 = 1;
-pub const FORMULA_EXPORT_MANIFEST_SCHEMA_VERSION: u32 = 2;
+pub const FORMULA_EXPORT_MANIFEST_SCHEMA_VERSION: u32 = 3;
+pub const BANNED_FORMULA_POLICY_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -130,6 +131,8 @@ pub struct FormulaExportManifest {
     pub source_output_dir_path_sha256: String,
     pub source_run_manifest_sha256: Option<String>,
     pub source_run_identity_hash: Option<String>,
+    #[serde(default)]
+    pub source_catalog_hash: Option<String>,
     pub source_date_start: Option<NaiveDate>,
     pub source_date_end: Option<NaiveDate>,
     pub target: String,
@@ -145,6 +148,10 @@ pub struct FormulaExportManifest {
     pub source_stored_combinations: Option<u64>,
     pub formulas_sha256: String,
     pub protocol_sha256: Option<String>,
+    #[serde(default)]
+    pub banned_formula_policy_version: u32,
+    #[serde(default)]
+    pub target_banned_formula_features: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +159,7 @@ pub struct FormulaExportManifestDraft {
     pub source_output_dir_path_sha256: String,
     pub source_run_manifest_sha256: Option<String>,
     pub source_run_identity_hash: Option<String>,
+    pub source_catalog_hash: Option<String>,
     pub source_date_start: Option<NaiveDate>,
     pub source_date_end: Option<NaiveDate>,
     pub target: String,
@@ -167,6 +175,8 @@ pub struct FormulaExportManifestDraft {
     pub source_stored_combinations: Option<u64>,
     pub formulas_sha256: String,
     pub protocol_sha256: Option<String>,
+    pub banned_formula_policy_version: u32,
+    pub target_banned_formula_features: Vec<String>,
 }
 
 impl FormulaExportManifest {
@@ -177,6 +187,7 @@ impl FormulaExportManifest {
             source_output_dir_path_sha256: draft.source_output_dir_path_sha256,
             source_run_manifest_sha256: draft.source_run_manifest_sha256,
             source_run_identity_hash: draft.source_run_identity_hash,
+            source_catalog_hash: draft.source_catalog_hash,
             source_date_start: draft.source_date_start,
             source_date_end: draft.source_date_end,
             target: draft.target,
@@ -192,6 +203,8 @@ impl FormulaExportManifest {
             source_stored_combinations: draft.source_stored_combinations,
             formulas_sha256: draft.formulas_sha256,
             protocol_sha256: draft.protocol_sha256,
+            banned_formula_policy_version: draft.banned_formula_policy_version,
+            target_banned_formula_features: draft.target_banned_formula_features,
         }
     }
 
@@ -518,6 +531,7 @@ mod tests {
             source_output_dir_path_sha256: "source".to_string(),
             source_run_manifest_sha256: Some("run".to_string()),
             source_run_identity_hash: Some("identity".to_string()),
+            source_catalog_hash: Some("catalog".to_string()),
             source_date_start: Some(d(2024, 1, 1)),
             source_date_end: Some(source_end),
             target: "atr_tp_atr_stop".to_string(),
@@ -533,6 +547,8 @@ mod tests {
             source_stored_combinations: None,
             formulas_sha256: "formulas".to_string(),
             protocol_sha256: None,
+            banned_formula_policy_version: BANNED_FORMULA_POLICY_VERSION,
+            target_banned_formula_features: Vec::new(),
         })
     }
 

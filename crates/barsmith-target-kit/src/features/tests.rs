@@ -5,8 +5,12 @@ use polars::prelude::*;
 
 const SAMPLE_TARGET_ID: &str = "sample_target";
 const TEST_BASE_PAIR_FEATURES: &[&str] = &["close", "open"];
-const TEST_EXTRA_PAIR_FEATURES: &[&str] =
-    &["9ema", "bb_position", "consecutive_green", "momentum_score"];
+const TEST_EXTRA_PAIR_FEATURES: &[&str] = &[
+    "9ema",
+    "bb_position",
+    "consecutive_green",
+    "research_rank_score",
+];
 const TEST_PAIR_RULES: &[PairwiseRule] = &[
     PairwiseRule {
         feature: "bb_position",
@@ -286,13 +290,13 @@ fn duplicate_descriptor_names_keep_first_definition() {
 
 #[test]
 fn allowed_partners_apply_default_and_self_exclusion() {
-    let partners = TEST_FEATURE_SPEC.allowed_partners_for("momentum_score");
+    let partners = TEST_FEATURE_SPEC.allowed_partners_for("research_rank_score");
     assert!(
         partners.contains(&"close"),
         "default partners should include core price anchors"
     );
     assert!(
-        !partners.contains(&"momentum_score"),
+        !partners.contains(&"research_rank_score"),
         "features should not list themselves as partners by default"
     );
 }
@@ -360,7 +364,12 @@ fn target_output_columns_are_not_research_features() {
         );
     }
 
-    for name in ["atr_pct", "body_atr_ratio", "kf_atr", "close"] {
+    for name in [
+        "atr_pct",
+        "body_atr_ratio",
+        "experimental_volatility",
+        "close",
+    ] {
         assert!(
             !target_registry().is_target_output_column(name),
             "{name} should remain eligible as normal feature data"

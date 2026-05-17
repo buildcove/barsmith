@@ -547,11 +547,12 @@ fn cli_eval_formulas_strict_protocol_writes_overfit_and_stress_reports() {
         &formula_manifest,
         format!(
             r#"{{
-  "schema_version": 2,
+  "schema_version": 3,
   "created_at": "2026-05-14T00:00:00Z",
   "source_output_dir_path_sha256": "source",
   "source_run_manifest_sha256": null,
   "source_run_identity_hash": null,
+  "source_catalog_hash": "fixture-catalog",
   "source_date_start": "2024-12-29",
   "source_date_end": "2024-12-31",
   "target": "atr_tp_atr_stop",
@@ -564,7 +565,9 @@ fn cli_eval_formulas_strict_protocol_writes_overfit_and_stress_reports() {
   "requested_limit": 3,
   "exported_rows": 3,
   "formulas_sha256": "fixture",
-  "protocol_sha256": "{protocol_hash}"
+  "protocol_sha256": "{protocol_hash}",
+  "banned_formula_policy_version": 1,
+  "target_banned_formula_features": []
 }}"#
         ),
     )

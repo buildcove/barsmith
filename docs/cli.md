@@ -79,6 +79,13 @@ barsmith-example eval-formulas \
 
 Add `--plot --plot-mode combined` to write PNG equity plots.
 
+By default, `eval-formulas` rejects formulas that reference features the target
+declares as banned for production evaluation. This protects historical audit
+columns or removed non-causal features from being accidentally promoted into a
+new selection run. Use `--allow-banned-formula-features` only when replaying old
+formulas for audit, and keep those results separate from production-valid
+selection evidence.
+
 ## `select validate`
 
 Validate candidates from a discovery run without manually copying formulas.

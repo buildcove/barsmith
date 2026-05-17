@@ -18,6 +18,10 @@ Fast local gate:
 scripts/performance_gate.sh
 ```
 
+CLI benchmark suites use the public `barsmith-example` wrapper by default
+because the framework binary intentionally has no built-in targets. Private
+wrappers can be measured by setting `BARSMITH_CLI_BIN` to the built binary.
+
 Targeted suites:
 
 ```bash

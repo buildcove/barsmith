@@ -279,7 +279,7 @@ pub fn run_with_registry(registry: TargetRegistry) -> Result<()> {
         }
         Commands::Results(args) => {
             init_tracing(None)?;
-            results::run(args)
+            results::run(args, registry)
         }
         Commands::Protocol(command) => {
             init_tracing(None)?;

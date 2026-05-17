@@ -120,6 +120,12 @@ Strict `eval-formulas` requires:
 
 Strict mode rejects unsupported protocol schema versions, protocol files with `strict=false`, overlapping stage windows, target or direction mismatches, formula manifests without a matching `protocol_sha256`, and formula exports that overlap the validation or lockbox windows.
 
+Targets can also declare retired or audit-only feature names that are banned
+from production formula evaluation. Strict and non-strict `eval-formulas` both
+reject formulas that reference those names by default. The override
+`--allow-banned-formula-features` exists only for historical replay, not for
+choosing a production candidate.
+
 The recommended CLI entrypoint for strict validation and lockbox evidence is
 `barsmith select`. It wraps `results` and `eval-formulas` so the safe path
 exports candidates, binds the manifest, runs validation, writes diagnostics, and

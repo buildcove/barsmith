@@ -43,10 +43,18 @@ Each target owns its search surface:
 - feature-pair anchors and pairing rules
 - scalar threshold ranges
 - target output/risk metadata
+- formula-evaluation bans for retired or audit-only features
 
 The framework does not ship trading indicators. Public example indicators live
 under `example/`, and private or third-party wrappers own their production
 indicator modules.
+
+If a feature is useful as an internal diagnostic but is not safe for production
+formula selection, omit it from `TargetFeatureSpec` and `feature_ranges.json`.
+If old formula files may still reference it, add it to
+`TargetMetadata::with_banned_formula_features(...)`. `eval-formulas` and
+`select validate` then reject those formulas by default while still allowing
+explicit historical replay with `--allow-banned-formula-features`.
 
 ## Extension Boundary
 
@@ -99,6 +107,8 @@ real run artifacts to the public repository.
   framework-neutral target helpers.
 - Add tests for NaNs, gap opens, same-bar stop/target touches, cutoff exits,
   direction restrictions, and tick rounding where they apply.
+- Add a pre-window stability test when a searchable feature could be affected
+  by rows appended after a cutoff.
 - Hash target feature/range changes through run identity.
 - Run `scripts/performance_gate.sh` and the target-generation benchmark before
   merging target behavior changes.

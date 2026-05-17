@@ -25,6 +25,8 @@ struct RunManifest {
 struct RunIdentity {
     schema_version: u32,
     csv_hash: String,
+    #[serde(default = "strict_csv_parse_mode")]
+    input_csv_parse_mode: String,
     direction: String,
     target: String,
     min_sample_size: usize,
@@ -67,6 +69,7 @@ impl RunIdentity {
         Self {
             schema_version: RUN_MANIFEST_SCHEMA_VERSION,
             csv_hash: csv_hash.to_string(),
+            input_csv_parse_mode: strict_csv_parse_mode(),
             direction: format_direction(config.direction),
             target: config.target.clone(),
             min_sample_size: config.min_sample_size,
@@ -105,6 +108,10 @@ impl RunIdentity {
         let serialized = serde_json::to_vec(self)?;
         Ok(hex::encode(Sha256::digest(serialized)))
     }
+}
+
+fn strict_csv_parse_mode() -> String {
+    "strict".to_string()
 }
 
 pub(crate) fn config_run_identity_hash(config: &Config, csv_hash: &str) -> Result<String> {

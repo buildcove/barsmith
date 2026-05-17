@@ -18,6 +18,10 @@ Volume is optional for the example target. Timestamps should be parseable and
 stable across reruns. Keep source files outside Git when they contain real
 market data.
 
+CSV parsing is strict. Malformed numeric OHLC values should fail preparation or
+evaluation instead of being silently converted to nulls. Fix the source file or
+data pipeline before starting a long search.
+
 ## Prepared Dataset
 
 `barsmith_prepared.csv` is the evaluator input. It includes engineered feature

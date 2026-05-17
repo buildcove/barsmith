@@ -50,3 +50,6 @@ barsmith-example results \
 ```
 
 Use `--export-formulas` to create a formula file for forward evaluation.
+The paired `formula_export_manifest.json` records the source run identity,
+catalog hash, and target banned-feature policy so stale formula exports can be
+rejected before validation or lockbox selection.

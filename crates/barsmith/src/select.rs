@@ -78,6 +78,7 @@ fn run_validate(args: SelectValidateArgs, registry: TargetRegistry) -> Result<()
         &formulas_path,
         &manifest_path,
         Some(&protocol),
+        registry,
     )?;
 
     standard_output::apply_forward_output_defaults(&mut eval_args, &output_plan);
@@ -289,6 +290,7 @@ fn eval_args_for_validate(
         stage: ResearchStageValue::Validation,
         research_protocol: Some(args.research_protocol.clone()),
         strict_protocol: true,
+        allow_banned_formula_features: false,
         formula_export_manifest: Some(manifest_path),
         ack_rerun_lockbox: false,
         rr_column: args.rr_column.clone(),
@@ -392,6 +394,7 @@ fn eval_args_for_lockbox(args: &SelectLockboxArgs) -> EvalFormulasArgs {
         stage: lockbox_stage(args.stage),
         research_protocol: Some(args.research_protocol.clone()),
         strict_protocol: true,
+        allow_banned_formula_features: false,
         formula_export_manifest: Some(args.formula_export_manifest.clone()),
         ack_rerun_lockbox: args.ack_rerun_lockbox,
         rr_column: args.rr_column.clone(),

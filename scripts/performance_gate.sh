@@ -38,7 +38,7 @@ MEDIAN_BUDGET="${BARSMITH_PERF_MEDIAN_BUDGET_PCT:-3.0}"
 P95_BUDGET="${BARSMITH_PERF_P95_BUDGET_PCT:-5.0}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
-CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith}"
+CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith-example}"
 CSV="${BARSMITH_BENCH_CSV:-tests/data/ohlcv_tiny.csv}"
 OUT_DIR="${BARSMITH_PERF_OUT:-tmp/performance-gate/$SAFE_SUITE}"
 MAX_DEPTH="${BARSMITH_BENCH_MAX_DEPTH:-2}"
@@ -101,7 +101,7 @@ esac
 needs_cli=false
 case "$SUITE" in
   all|comb-cli|results-cli|strict-eval|formula-eval|select-validate|selection-workflow)
-    build_args+=(-p barsmith)
+    build_args+=(-p barsmith-example)
     needs_cli=true
     ;;
 esac

@@ -45,6 +45,10 @@ keep target output columns out of the feature catalog. The private workspace
 test proves the companion binary can compile against the public CLI library
 without adding private dependencies to this repository.
 
+For target correctness changes, add focused tests for target math and feature
+causality. Formula replay should also cover target-declared banned features so
+historical formulas cannot bypass the current target catalog by accident.
+
 ## Advisory CI
 
 GitHub Actions run the same broad gates but are advisory in this architecture.

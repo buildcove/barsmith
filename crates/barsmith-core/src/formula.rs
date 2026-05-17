@@ -169,7 +169,7 @@ mod tests {
         let formulas = parse_ranked_formulas(
             r#"
             # comment
-            Rank 7: is_kf_positive_surprise && rsi_7>40.0 && close<high
+            Rank 7: is_custom_positive_surprise && rsi_7>40.0 && close<high
             Rank 8: flag
             "#,
         )
