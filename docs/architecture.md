@@ -51,7 +51,9 @@ Combination search has two evaluation stages:
 1. Exact count-first pruning intersects feature bitsets and rejects candidates
    that cannot reach the configured sample floor.
 2. CPU statistics evaluation handles no-stacking, reward/risk lookup, contract
-   sizing, costs, and equity simulation for the surviving candidates.
+   sizing, costs, and equity simulation for the surviving candidates. Core-mode
+   searches stop a candidate as soon as it breaches the configured max-drawdown
+   storage gate, because max drawdown cannot later fall back below that gate.
 
 `--eval-device auto` uses a GPU backend for the first stage when available.
 `--eval-device gpu` requires that backend. `--eval-device cpu` keeps the whole

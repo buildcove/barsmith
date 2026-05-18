@@ -288,7 +288,8 @@ true,true,true,2.0\n";
     let features = vec![FeatureDescriptor::boolean("feature_a", "test")];
     let bitsets = build_bitset_catalog(&ctx, &features)?;
     let reference = evaluate_combination_indices(&[0], &ctx, &bitsets, 2)?;
-    let counted = evaluate_combination_indices_after_count_first(&[0], &ctx, &bitsets, 2)?;
+    let counted =
+        evaluate_combination_indices_search_after_count_first(&[0], &ctx, &bitsets, 2, None)?.stat;
 
     assert_eq!(counted.mask_hits, reference.mask_hits);
     assert_eq!(counted.total_bars, reference.total_bars);
@@ -349,5 +350,50 @@ true,false,true,1.0,4\n";
         stats_no_stacking.total_bars, 2,
         "expected only idx=0 and idx=4 to be eligible under no-stacking"
     );
+    Ok(())
+}
+
+#[test]
+fn search_evaluation_can_stop_after_drawdown_gate_without_subset_evidence() -> Result<()> {
+    let dir = tempdir()?;
+    let csv_path = dir.path().join("drawdown_stop.csv");
+    let csv = "\
+feature_a,atr_tp_atr_stop,atr_tp_atr_stop_eligible,rr_atr_tp_atr_stop,atr_tp_atr_stop_exit_i\n\
+true,false,true,-2.0,1\n\
+true,false,true,-2.0,2\n\
+true,false,true,-2.0,3\n\
+true,true,true,4.0,4\n\
+true,true,true,4.0,5\n";
+    std::fs::write(&csv_path, csv)?;
+
+    let data = Arc::new(ColumnarData::load(&csv_path)?);
+    let mut config = dummy_config("atr_tp_atr_stop", Direction::Long);
+    config.stats_detail = StatsDetail::Core;
+    config.stacking_mode = StackingMode::NoStacking;
+    let ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &config,
+        Arc::new(HashMap::new()),
+    )?;
+
+    let features = vec![FeatureDescriptor::boolean("feature_a", "test")];
+    let bitsets = build_bitset_catalog(&ctx, &features)?;
+    let reference = evaluate_combination_indices(&[0], &ctx, &bitsets, 1)?;
+    let stopped = evaluate_combination_indices_search(&[0], &ctx, &bitsets, 1, Some(3.0))?;
+    let high_gate = evaluate_combination_indices_search(&[0], &ctx, &bitsets, 1, Some(100.0))?;
+
+    assert!(
+        !stopped.under_min_evidence_safe,
+        "drawdown-stopped candidates must not feed under-min subset pruning"
+    );
+    assert!(
+        stopped.stat.total_bars < reference.total_bars,
+        "the search path should avoid scanning the rest of an over-drawdown candidate"
+    );
+    assert!(stopped.stat.max_drawdown > 3.0);
+    assert!(high_gate.under_min_evidence_safe);
+    assert_eq!(high_gate.stat.total_bars, reference.total_bars);
+    assert!((high_gate.stat.max_drawdown - reference.max_drawdown).abs() < 1e-12);
     Ok(())
 }

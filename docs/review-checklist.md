@@ -24,6 +24,7 @@ Use this checklist for behavior-sensitive Barsmith changes.
 ## Performance
 
 - Hot-path changes avoid per-combination allocation, string work, locks, and dynamic dispatch.
+- Search short-circuits preserve stored-result semantics; drawdown-stopped scans must not feed subset-pruning evidence.
 - Before/after timing uses the same machine, toolchain, release profile, fixture, and command.
 - `scripts/performance_gate.sh` passes and writes a structured hard-gate `barsmith-bench` report.
 - `scripts/benchmark_smoke.sh` passes as a review-only CLI sanity check when CLI/runtime wiring changed.

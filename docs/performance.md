@@ -45,6 +45,16 @@ sizing are branchy, order-sensitive, and easier to audit on the CPU. The GPU
 accelerates the massively parallel count-only rejection step and every accepted
 candidate still flows through the same CPU evaluator.
 
+For `StatsDetail::Core` combination searches, the CPU evaluator also applies the
+configured `--max-drawdown` storage gate as an early stop. R-space drawdown is
+tracked as a max-drawdown magnitude, so once a candidate breaches the gate it
+cannot become store-eligible later in the scan. Drawdown-stopped
+candidates are never used as under-min subset-pruning evidence; only full scans
+and exact count-first under-min proofs feed that cache.
+
+`--profile-eval` modes intentionally keep the full evaluator path so timing
+attribution remains exact; leave profiling off for production-speed runs.
+
 The GPU backend keeps catalog buffers, scratch buffers, and bind groups alive
 across batches. Runtime logs include chunk count, workgroups, dispatched
 invocations, upload/readback bytes, and buffer reuse/reallocation counts so
@@ -93,6 +103,7 @@ Targeted suites:
 ```bash
 BARSMITH_PERF_SUITE=comb-depth5 scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=gpu-count-first scripts/performance_gate.sh
+BARSMITH_PERF_SUITE=stats scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=select-validate scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=target-generation scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=comb-cli BARSMITH_EVAL_DEVICE=gpu scripts/performance_gate.sh

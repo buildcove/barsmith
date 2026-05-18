@@ -299,6 +299,169 @@ pub(crate) struct CountUntilMin {
     pub(crate) reached_min: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ControlledScan {
+    pub(crate) mask_hits: usize,
+    pub(crate) completed: bool,
+}
+
+pub(crate) fn scan_bitsets_scalar_dyn_gated_until(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate_eligible: Option<&BitsetMask>,
+    gate_finite: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    if gate_finite.is_none() {
+        return scan_bitsets_scalar_precombined_gated_until(
+            combo_bitsets,
+            max_len,
+            gate_eligible,
+            on_hit,
+        );
+    }
+
+    let gate = BitsetMask::from_eval_gates(max_len, gate_eligible, gate_finite);
+    scan_bitsets_scalar_precombined_gated_until(combo_bitsets, max_len, gate.as_ref(), on_hit)
+}
+
+fn scan_bitsets_scalar_precombined_gated_until(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    if combo_bitsets.is_empty() || max_len == 0 {
+        return ControlledScan {
+            mask_hits: 0,
+            completed: true,
+        };
+    }
+
+    match combo_bitsets {
+        [one] => scan_bitsets_one_gated_until(one, max_len, gate, on_hit),
+        [first, second] => scan_bitsets_two_gated_until(first, second, max_len, gate, on_hit),
+        [first, second, third] => {
+            scan_bitsets_three_gated_until(first, second, third, max_len, gate, on_hit)
+        }
+        [first, second, third, fourth] => scan_bitsets_fixed_gated_until(
+            [*first, *second, *third, *fourth],
+            max_len,
+            gate,
+            on_hit,
+        ),
+        [first, second, third, fourth, fifth] => scan_bitsets_fixed_gated_until(
+            [*first, *second, *third, *fourth, *fifth],
+            max_len,
+            gate,
+            on_hit,
+        ),
+        _ => scan_bitsets_many_gated_until(combo_bitsets, max_len, gate, on_hit),
+    }
+}
+
+fn scan_bitsets_one_gated_until(
+    first: &BitsetMask,
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    scan_words_gated_until(
+        max_len,
+        first.words.len(),
+        gate,
+        |word_index| first.words[word_index],
+        on_hit,
+    )
+}
+
+fn scan_bitsets_two_gated_until(
+    first: &BitsetMask,
+    second: &BitsetMask,
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    let words_len = first.words.len().min(second.words.len());
+    scan_words_gated_until(
+        max_len,
+        words_len,
+        gate,
+        |word_index| first.words[word_index] & second.words[word_index],
+        on_hit,
+    )
+}
+
+fn scan_bitsets_three_gated_until(
+    first: &BitsetMask,
+    second: &BitsetMask,
+    third: &BitsetMask,
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    let words_len = first
+        .words
+        .len()
+        .min(second.words.len())
+        .min(third.words.len());
+    scan_words_gated_until(
+        max_len,
+        words_len,
+        gate,
+        |word_index| first.words[word_index] & second.words[word_index] & third.words[word_index],
+        on_hit,
+    )
+}
+
+fn scan_bitsets_fixed_gated_until<const N: usize>(
+    masks: [&BitsetMask; N],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    let words_len = common_words_len(&masks, max_len);
+    scan_words_gated_until(
+        max_len,
+        words_len,
+        gate,
+        |word_index| {
+            let mut combined = u64::MAX;
+            for bitset in masks {
+                combined &= bitset.words[word_index];
+            }
+            combined
+        },
+        on_hit,
+    )
+}
+
+fn scan_bitsets_many_gated_until(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan {
+    let words_len = combo_bitsets
+        .iter()
+        .map(|bitset| bitset.words.len())
+        .min()
+        .unwrap_or(0);
+    scan_words_gated_until(
+        max_len,
+        words_len,
+        gate,
+        |word_index| {
+            let mut combined = u64::MAX;
+            for bitset in combo_bitsets {
+                combined &= bitset.words[word_index];
+            }
+            combined
+        },
+        on_hit,
+    )
+}
+
 #[allow(dead_code)]
 pub(crate) fn count_bitsets_precombined_gated(
     combo_bitsets: &[&BitsetMask],
@@ -726,6 +889,72 @@ where
     }
 
     scan_total
+}
+
+fn scan_words_gated_until<C>(
+    max_len: usize,
+    words_len: usize,
+    gate: Option<&BitsetMask>,
+    mut combine_word: C,
+    on_hit: &mut dyn FnMut(usize) -> bool,
+) -> ControlledScan
+where
+    C: FnMut(usize) -> u64,
+{
+    if words_len == 0 {
+        return ControlledScan {
+            mask_hits: 0,
+            completed: true,
+        };
+    }
+
+    let max_words_len = max_len.div_ceil(64);
+    let words_len = max_words_len.min(words_len);
+    let mut mask_hits = 0usize;
+    let rem = max_len % 64;
+    let last_mask = if rem == 0 {
+        u64::MAX
+    } else {
+        (1u64 << rem) - 1
+    };
+
+    for word_index in 0..words_len {
+        let mut combined = combine_word(word_index);
+        if word_index + 1 == max_words_len {
+            combined &= last_mask;
+        }
+        mask_hits += combined.count_ones() as usize;
+        if combined == 0 {
+            continue;
+        }
+
+        let mut gated = combined;
+        if let Some(gate) = gate {
+            if word_index < gate.words.len() {
+                gated &= gate.words[word_index];
+            } else {
+                gated = 0;
+            }
+        }
+
+        let mut w = gated;
+        while w != 0 {
+            let tz = w.trailing_zeros() as usize;
+            let idx = word_index * 64 + tz;
+            w &= w - 1;
+            if !on_hit(idx) {
+                return ControlledScan {
+                    mask_hits,
+                    completed: false,
+                };
+            }
+        }
+    }
+
+    ControlledScan {
+        mask_hits,
+        completed: true,
+    }
 }
 
 #[cfg(all(target_arch = "aarch64", feature = "simd-eval"))]
@@ -1581,6 +1810,54 @@ mod tests {
 
             assert_eq!(specialized_total, generic_total, "depth {depth}");
             assert_eq!(specialized_hits, generic_hits, "depth {depth}");
+        }
+    }
+
+    #[test]
+    fn controlled_small_depth_scans_match_regular_scan_and_can_stop() {
+        let first = BitsetMask::from_bools(&[true, true, false, true, true, false, true]);
+        let second = BitsetMask::from_bools(&[true, false, true, true, false, true, true]);
+        let third = BitsetMask::from_bools(&[false, true, true, true, true, false, true]);
+        let fourth = BitsetMask::from_bools(&[true, true, false, true, false, false, true]);
+        let fifth = BitsetMask::from_bools(&[true, true, true, false, true, true, true]);
+        let gate = BitsetMask::from_bools(&[true, true, true, false, true, true, false]);
+        let masks = [&first, &second, &third, &fourth, &fifth];
+
+        for depth in 1..=5 {
+            let selected = &masks[..depth];
+
+            let mut regular_hits = Vec::new();
+            let regular_total =
+                scan_bitsets_scalar_precombined_gated(selected, 7, Some(&gate), &mut |idx| {
+                    regular_hits.push(idx)
+                });
+
+            let mut controlled_hits = Vec::new();
+            let controlled =
+                scan_bitsets_scalar_precombined_gated_until(selected, 7, Some(&gate), &mut |idx| {
+                    controlled_hits.push(idx);
+                    true
+                });
+
+            assert!(controlled.completed, "depth {depth}");
+            assert_eq!(controlled.mask_hits, regular_total, "depth {depth}");
+            assert_eq!(controlled_hits, regular_hits, "depth {depth}");
+
+            if regular_hits.len() >= 2 {
+                let mut stopped_hits = Vec::new();
+                let stopped = scan_bitsets_scalar_precombined_gated_until(
+                    selected,
+                    7,
+                    Some(&gate),
+                    &mut |idx| {
+                        stopped_hits.push(idx);
+                        stopped_hits.len() < 2
+                    },
+                );
+
+                assert!(!stopped.completed, "depth {depth}");
+                assert_eq!(&stopped_hits, &regular_hits[..2], "depth {depth}");
+            }
         }
     }
 

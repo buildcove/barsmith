@@ -226,6 +226,21 @@ enum StoreMsg {
     Flush,
 }
 
+struct EvaluatedCombination {
+    local_idx: usize,
+    stat: StatSummary,
+    // Count-first and full scans can prove a combination is safely under the
+    // sample floor. Drawdown-stopped scans cannot, even though they are safe to
+    // reject for storage.
+    under_min_evidence_safe: bool,
+}
+
+struct ProfiledEvaluatedCombination {
+    local_idx: usize,
+    stat: StatSummary,
+    profile: stats::EvalProfileTotals,
+}
+
 impl PermutationPipeline {
     pub fn new(
         config: Config,
@@ -876,6 +891,7 @@ impl PermutationPipeline {
         let mut total_subset_save_secs: f32 = 0.0;
         let mut total_gpu_count_secs: f32 = 0.0;
         let mut total_policy_skipped: u64 = 0;
+        let mut total_drawdown_stopped: u64 = 0;
         let mut timing_history: Vec<BatchTimingSnapshot> = Vec::new();
         let mut effective_batch_size = self.config.batch_size.max(1);
         let batch_tuner = if self.config.auto_batch {
@@ -1229,8 +1245,8 @@ impl PermutationPipeline {
                 let eval_profile_mode = self.config.eval_profile;
                 let eval_profile_sample_rate = self.config.eval_profile_sample_rate.max(1);
                 let eval_start = Instant::now();
-                let (summaries, eval_profile_totals): (
-                    Vec<Option<StatSummary>>,
+                let (evaluated, eval_profile_totals): (
+                    Vec<EvaluatedCombination>,
                     Option<stats::EvalProfileTotals>,
                 ) = if batch.is_empty() {
                     (Vec::new(), None)
@@ -1240,120 +1256,178 @@ impl PermutationPipeline {
                     // this catalog without additional locking.
                     let bitsets = &bitset_catalog;
                     let min_sample_size = self.config.min_sample_size;
+                    let max_drawdown_gate = self.config.max_drawdown;
                     let gpu_under_min_ref = &gpu_under_min;
                     let gpu_counted = gpu_under_min_ref.len() == batch.len();
-                    let summaries = pool.install(|| {
-                        batch
-                            .par_iter()
-                            .zip(prune_flags.par_iter())
-                            .enumerate()
-                            .map(|(idx, (indices, &prune))| {
-                                if prune != 0 {
-                                    Ok(None)
-                                } else if let Some(stat) =
-                                    gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
-                                {
-                                    Ok(Some(stat.clone()))
-                                } else if gpu_counted {
-                                    stats::evaluate_combination_indices_after_count_first(
-                                        indices,
-                                        &eval_ctx,
-                                        bitsets,
-                                        min_sample_size,
-                                    )
-                                    .map(Some)
-                                } else {
-                                    stats::evaluate_combination_indices(
-                                        indices,
-                                        &eval_ctx,
-                                        bitsets,
-                                        min_sample_size,
-                                    )
-                                    .map(Some)
-                                }
+                    let evaluate_one = |idx: usize, indices: &[usize]| {
+                        if let Some(stat) =
+                            gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
+                        {
+                            Ok(EvaluatedCombination {
+                                local_idx: idx,
+                                stat: stat.clone(),
+                                under_min_evidence_safe: true,
                             })
-                            .collect::<Result<Vec<_>>>()
-                    })?;
-                    (summaries, None)
+                        } else if gpu_counted {
+                            stats::evaluate_combination_indices_search_after_count_first(
+                                indices,
+                                &eval_ctx,
+                                bitsets,
+                                min_sample_size,
+                                Some(max_drawdown_gate),
+                            )
+                            .map(|evaluation| EvaluatedCombination {
+                                local_idx: idx,
+                                stat: evaluation.stat,
+                                under_min_evidence_safe: evaluation.under_min_evidence_safe,
+                            })
+                        } else {
+                            stats::evaluate_combination_indices_search(
+                                indices,
+                                &eval_ctx,
+                                bitsets,
+                                min_sample_size,
+                                Some(max_drawdown_gate),
+                            )
+                            .map(|evaluation| EvaluatedCombination {
+                                local_idx: idx,
+                                stat: evaluation.stat,
+                                under_min_evidence_safe: evaluation.under_min_evidence_safe,
+                            })
+                        }
+                    };
+                    let evaluated = if batch_pruned == 0 {
+                        pool.install(|| {
+                            batch
+                                .par_iter()
+                                .enumerate()
+                                .map(|(idx, indices)| evaluate_one(idx, indices))
+                                .collect::<Result<Vec<_>>>()
+                        })?
+                    } else {
+                        let mut compact = pool.install(|| {
+                            batch
+                                .par_iter()
+                                .zip(prune_flags.par_iter())
+                                .enumerate()
+                                .filter_map(|(idx, (indices, &prune))| {
+                                    (prune == 0).then(|| evaluate_one(idx, indices))
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        })?;
+                        compact.sort_unstable_by_key(|item| item.local_idx);
+                        compact
+                    };
+                    (evaluated, None)
                 } else {
                     let bitsets = &bitset_catalog;
                     let min_sample_size = self.config.min_sample_size;
                     let gpu_under_min_ref = &gpu_under_min;
                     let gpu_counted = gpu_under_min_ref.len() == batch.len();
-                    let profiled = pool.install(|| {
-                        batch
-                            .par_iter()
-                            .zip(prune_flags.par_iter())
-                            .enumerate()
-                            .map(|(idx, (indices, &prune))| {
-                                if prune != 0 {
-                                    Ok(None)
-                                } else if let Some(stat) =
-                                    gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
-                                {
-                                    Ok(Some((stat.clone(), stats::EvalProfileTotals::default())))
-                                } else if gpu_counted {
-                                    stats::evaluate_combination_indices_profiled_after_count_first(
-                                        indices,
-                                        &eval_ctx,
-                                        bitsets,
-                                        min_sample_size,
-                                        eval_profile_mode,
-                                        eval_profile_sample_rate,
-                                    )
-                                    .map(Some)
-                                } else {
-                                    stats::evaluate_combination_indices_profiled(
-                                        indices,
-                                        &eval_ctx,
-                                        bitsets,
-                                        min_sample_size,
-                                        eval_profile_mode,
-                                        eval_profile_sample_rate,
-                                    )
-                                    .map(Some)
+                    let evaluate_one = |idx: usize, indices: &[usize]| {
+                        if let Some(stat) =
+                            gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
+                        {
+                            Ok(ProfiledEvaluatedCombination {
+                                local_idx: idx,
+                                stat: stat.clone(),
+                                profile: stats::EvalProfileTotals::default(),
+                            })
+                        } else if gpu_counted {
+                            stats::evaluate_combination_indices_profiled_after_count_first(
+                                indices,
+                                &eval_ctx,
+                                bitsets,
+                                min_sample_size,
+                                eval_profile_mode,
+                                eval_profile_sample_rate,
+                            )
+                            .map(|(stat, profile)| {
+                                ProfiledEvaluatedCombination {
+                                    local_idx: idx,
+                                    stat,
+                                    profile,
                                 }
                             })
-                            .collect::<Result<Vec<_>>>()
-                    })?;
-
-                    let mut summaries: Vec<Option<StatSummary>> =
-                        Vec::with_capacity(profiled.len());
-                    let mut totals = stats::EvalProfileTotals::default();
-                    for maybe in profiled {
-                        match maybe {
-                            None => summaries.push(None),
-                            Some((stat, profile)) => {
-                                totals.add_assign(profile);
-                                summaries.push(Some(stat));
-                            }
+                        } else {
+                            stats::evaluate_combination_indices_profiled(
+                                indices,
+                                &eval_ctx,
+                                bitsets,
+                                min_sample_size,
+                                eval_profile_mode,
+                                eval_profile_sample_rate,
+                            )
+                            .map(|(stat, profile)| {
+                                ProfiledEvaluatedCombination {
+                                    local_idx: idx,
+                                    stat,
+                                    profile,
+                                }
+                            })
                         }
+                    };
+                    let profiled = if batch_pruned == 0 {
+                        pool.install(|| {
+                            batch
+                                .par_iter()
+                                .enumerate()
+                                .map(|(idx, indices)| evaluate_one(idx, indices))
+                                .collect::<Result<Vec<_>>>()
+                        })?
+                    } else {
+                        let mut compact = pool.install(|| {
+                            batch
+                                .par_iter()
+                                .zip(prune_flags.par_iter())
+                                .enumerate()
+                                .filter_map(|(idx, (indices, &prune))| {
+                                    (prune == 0).then(|| evaluate_one(idx, indices))
+                                })
+                                .collect::<Result<Vec<_>>>()
+                        })?;
+                        compact.sort_unstable_by_key(|item| item.local_idx);
+                        compact
+                    };
+
+                    let mut evaluated = Vec::with_capacity(profiled.len());
+                    let mut totals = stats::EvalProfileTotals::default();
+                    for item in profiled {
+                        totals.add_assign(item.profile);
+                        evaluated.push(EvaluatedCombination {
+                            local_idx: item.local_idx,
+                            stat: item.stat,
+                            under_min_evidence_safe: true,
+                        });
                     }
 
-                    (summaries, Some(totals))
+                    (evaluated, Some(totals))
                 };
                 let eval_secs = eval_start.elapsed().as_secs_f32();
 
-                // Split evaluated combinations into those that meet the
-                // storage threshold and those that are under-min. Both sets
-                // count as "evaluated" for timing/logging, but only the
-                // storage-eligible subset is persisted to cumulative results.
+                // Split evaluated combinations into stored candidates and
+                // rejected candidates. Rejections still count as evaluated for
+                // timing/logging, but only full under-min proofs are safe for
+                // subset-pruning evidence.
                 let mut store_combinations: Vec<String> = Vec::new();
                 let mut store_stats: Vec<stats::StatSummary> = Vec::new();
                 let mut store_offsets: Vec<u64> = Vec::new();
                 let mut batch_evaluated: u64 = 0;
+                let mut batch_drawdown_stopped: u64 = 0;
                 let mut subset_save_secs: f32 = 0.0;
                 if let Some(cache) = &mut subset_cache {
                     // Insert new under-min depth-2 pairs into the cache so
                     // higher-depth supersets can be pruned cheaply.
                     let min_sample_size = self.config.min_sample_size;
-                    for (indices, maybe_stat) in batch.iter().zip(summaries.iter()) {
-                        if let Some(stat) = maybe_stat {
-                            if indices.len() == 2 && stat.total_bars < min_sample_size {
-                                let i = indices[0];
-                                let j = indices[1];
-                                cache.insert_pair(i, j);
-                            }
+                    for item in &evaluated {
+                        let indices = &batch[item.local_idx];
+                        if item.under_min_evidence_safe
+                            && indices.len() == 2
+                            && item.stat.total_bars < min_sample_size
+                        {
+                            let i = indices[0];
+                            let j = indices[1];
+                            cache.insert_pair(i, j);
                         }
                     }
 
@@ -1379,23 +1453,24 @@ impl PermutationPipeline {
                 }
 
                 let dd_store = self.config.max_drawdown;
-                for (local_idx, (indices, maybe_stat)) in
-                    batch.iter().zip(summaries.into_iter()).enumerate()
-                {
-                    if let Some(stat) = maybe_stat {
-                        batch_evaluated += 1;
-                        if stat.total_bars >= self.config.min_sample_size
-                            && stat.max_drawdown <= dd_store
-                        {
-                            let label = self.combination_label_from_indices(indices);
-                            store_combinations.push(label);
-                            store_stats.push(stat);
-                            store_offsets.push(batch_start_offset + local_idx as u64);
-                        }
+                for item in evaluated {
+                    batch_evaluated += 1;
+                    if !item.under_min_evidence_safe {
+                        batch_drawdown_stopped += 1;
+                    }
+                    let indices = &batch[item.local_idx];
+                    if item.stat.total_bars >= self.config.min_sample_size
+                        && item.stat.max_drawdown <= dd_store
+                    {
+                        let label = self.combination_label_from_indices(indices);
+                        store_combinations.push(label);
+                        store_stats.push(item.stat);
+                        store_offsets.push(batch_start_offset + item.local_idx as u64);
                     }
                 }
 
                 total_evaluated += batch_evaluated;
+                total_drawdown_stopped += batch_drawdown_stopped;
 
                 let ingest_start = Instant::now();
                 tx.send(StoreMsg::Ingest {
@@ -1509,6 +1584,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1532,6 +1608,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1566,6 +1643,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1588,6 +1666,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1622,6 +1701,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1643,6 +1723,7 @@ impl PermutationPipeline {
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
+                                    drawdown_stop = %format_int(batch_drawdown_stopped),
                                     prune_ms = %format_int((filter_secs * 1000.0).round() as u64),
                                     prune_subset_ms = %format_int((subset_secs * 1000.0).round() as u64),
                                     prune_struct_ms = %format_int((struct_secs * 1000.0).round() as u64),
@@ -1696,6 +1777,13 @@ impl PermutationPipeline {
                         format_int(total_policy_skipped as u128)
                     );
                 }
+                if total_drawdown_stopped > 0 {
+                    let _ = writeln!(
+                        buffer,
+                        "   Drawdown-stopped candidates: {}",
+                        format_int(total_drawdown_stopped as u128)
+                    );
+                }
                 let _ = writeln!(
                     buffer,
                     "   Phase timing (approx): enum={}, filter={}, gpu_count={}, eval={}, ingest={}, subset_save={}",
@@ -1712,6 +1800,7 @@ impl PermutationPipeline {
                     enumerated = %format_int(total_enumerated as u128),
                     total_evaluated = %format_int(total_evaluated as u128),
                     policy_skip = %format_int(total_policy_skipped as u128),
+                    drawdown_stop = %format_int(total_drawdown_stopped as u128),
                     enum_secs = %format_duration(total_enum_secs),
                     filter_secs = %format_duration(total_filter_secs),
                     gpu_count_secs = %format_duration(total_gpu_count_secs),

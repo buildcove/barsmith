@@ -287,6 +287,11 @@ impl CoreStatsAccumulator {
         self.simulate_equity
     }
 
+    #[inline(always)]
+    pub(super) fn max_drawdown_abs(&self) -> f64 {
+        -self.max_drawdown
+    }
+
     pub(super) fn finalize(
         self,
         depth: usize,

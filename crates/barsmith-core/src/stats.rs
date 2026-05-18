@@ -10,7 +10,7 @@ use smallvec::SmallVec;
 pub use crate::bitset::BitsetCatalog;
 use crate::bitset::{
     BitsetMask, count_bitsets_until_min_gated, scan_bitsets_scalar_dyn_gated,
-    scan_bitsets_simd_dyn_gated, sort_bitsets_by_support,
+    scan_bitsets_scalar_dyn_gated_until, scan_bitsets_simd_dyn_gated, sort_bitsets_by_support,
 };
 use crate::combinator::Combination;
 use crate::config::{
@@ -78,6 +78,81 @@ pub fn benchmark_core_statistics_checksum_for_returns(returns: &[f64], repeats: 
         checksum += summary.total_return + summary.max_drawdown + summary.final_capital;
     }
     checksum
+}
+
+#[cfg(feature = "bench-api")]
+pub fn benchmark_search_drawdown_stop_checksum(rows: usize, repeats: usize) -> f64 {
+    let rows = rows.max(64);
+    let target = Arc::new((0..rows).map(|idx| idx % 37 == 0).collect::<Vec<_>>());
+    let rewards = Arc::new(
+        (0..rows)
+            .map(|idx| if idx % 37 == 0 { 4.0 } else { -1.0 })
+            .collect::<Vec<_>>(),
+    );
+    let risk_per_contract_dollar = Arc::new(vec![500.0; rows]);
+    let exit_indices = Arc::new((0..rows).map(|idx| idx.saturating_add(1)).collect());
+    let trade_gate = Arc::new(BitsetMask::from_bools(&vec![true; rows]));
+    let ctx = EvaluationContext {
+        data: Arc::new(ColumnarData::from_frame(
+            polars::prelude::DataFrame::default(),
+        )),
+        mask_cache: Arc::new(MaskCache::with_max_entries(1)),
+        comparisons: Arc::new(HashMap::new()),
+        target,
+        rewards: Some(rewards),
+        risk_per_contract_dollar: Some(risk_per_contract_dollar),
+        eligible: None,
+        trade_gate_bitset: Some(trade_gate),
+        stacking_mode: StackingMode::NoStacking,
+        exit_indices,
+        row_count: rows,
+        stats_detail: StatsDetail::Core,
+        position_sizing: PositionSizingMode::Contracts,
+        min_contracts: 1,
+        max_contracts: None,
+        cost_per_trade_dollar: None,
+        margin_per_contract_dollar: Some(1_000.0),
+        cost_per_trade_r: Some(0.0),
+        dollars_per_r: Some(500.0),
+        capital_dollar: Some(100_000.0),
+        risk_pct_per_trade: Some(1.0),
+        equity_time_years: Some(1.0),
+    };
+    let bitsets = vec![
+        benchmark_periodic_mask(rows, 2, 0),
+        benchmark_periodic_mask(rows, 3, 1),
+        benchmark_periodic_mask(rows, 5, 2),
+    ];
+    let catalog = BitsetCatalog::new(bitsets, HashMap::new());
+
+    let mut checksum = 0.0;
+    for _ in 0..repeats {
+        let evaluation = evaluate_combination_indices_search_after_count_first(
+            &[0, 1, 2],
+            &ctx,
+            &catalog,
+            rows / 4,
+            Some(30.0),
+        )
+        .expect("benchmark search evaluation should be valid");
+        checksum += evaluation.stat.max_drawdown
+            + evaluation.stat.total_bars as f64
+            + if evaluation.under_min_evidence_safe {
+                1.0
+            } else {
+                0.0
+            };
+    }
+    checksum
+}
+
+#[cfg(feature = "bench-api")]
+fn benchmark_periodic_mask(rows: usize, period: usize, offset: usize) -> BitsetMask {
+    BitsetMask::from_bools(
+        &(0..rows)
+            .map(|idx| idx % period != offset % period)
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[derive(Clone)]
@@ -654,13 +729,38 @@ pub fn evaluate_combination_indices(
     evaluate_combination_indices_inner(indices, ctx, bitsets, min_sample_size, true)
 }
 
-pub(crate) fn evaluate_combination_indices_after_count_first(
+pub(crate) fn evaluate_combination_indices_search(
     indices: &[usize],
     ctx: &EvaluationContext,
     bitsets: &BitsetCatalog,
     min_sample_size: usize,
-) -> Result<StatSummary> {
-    evaluate_combination_indices_inner(indices, ctx, bitsets, min_sample_size, false)
+    max_drawdown_gate: Option<f64>,
+) -> Result<SearchEvaluation> {
+    evaluate_combination_indices_search_inner(
+        indices,
+        ctx,
+        bitsets,
+        min_sample_size,
+        true,
+        max_drawdown_gate,
+    )
+}
+
+pub(crate) fn evaluate_combination_indices_search_after_count_first(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+    max_drawdown_gate: Option<f64>,
+) -> Result<SearchEvaluation> {
+    evaluate_combination_indices_search_inner(
+        indices,
+        ctx,
+        bitsets,
+        min_sample_size,
+        false,
+        max_drawdown_gate,
+    )
 }
 
 fn evaluate_combination_indices_inner(
@@ -690,6 +790,35 @@ fn evaluate_combination_indices_inner(
     ))
 }
 
+fn evaluate_combination_indices_search_inner(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+    run_count_first: bool,
+    max_drawdown_gate: Option<f64>,
+) -> Result<SearchEvaluation> {
+    let depth = indices.len();
+    let mut combo_bitsets: SmallVec<[&BitsetMask; 8]> = SmallVec::with_capacity(indices.len());
+    for &idx in indices {
+        let mask = bitsets
+            .get_by_index(idx)
+            .ok_or_else(|| anyhow!("Missing bitset for feature index {idx}"))?;
+        combo_bitsets.push(mask);
+    }
+
+    sort_bitsets_by_support(combo_bitsets.as_mut_slice());
+
+    Ok(evaluate_for_bitsets_search(
+        depth,
+        ctx,
+        &combo_bitsets,
+        min_sample_size,
+        run_count_first,
+        max_drawdown_gate,
+    ))
+}
+
 #[derive(Debug, Default, Clone, Copy)]
 pub struct EvalProfileTotals {
     pub combos_profiled: u64,
@@ -699,6 +828,27 @@ pub struct EvalProfileTotals {
     pub finalize_ns: u64,
     pub mask_hits: u64,
     pub trades: u64,
+}
+
+pub(crate) struct SearchEvaluation {
+    pub(crate) stat: StatSummary,
+    pub(crate) under_min_evidence_safe: bool,
+}
+
+impl SearchEvaluation {
+    fn subset_evidence_safe(stat: StatSummary) -> Self {
+        Self {
+            stat,
+            under_min_evidence_safe: true,
+        }
+    }
+
+    fn stopped_by_drawdown(stat: StatSummary) -> Self {
+        Self {
+            stat,
+            under_min_evidence_safe: false,
+        }
+    }
 }
 
 impl EvalProfileTotals {
@@ -1513,6 +1663,172 @@ fn evaluate_for_bitsets_profiled(
             profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
             (stat, profile)
         }
+    }
+}
+
+fn evaluate_for_bitsets_search(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    run_count_first: bool,
+    max_drawdown_gate: Option<f64>,
+) -> SearchEvaluation {
+    let Some(max_drawdown_gate) = max_drawdown_gate.filter(|value| value.is_finite()) else {
+        return SearchEvaluation::subset_evidence_safe(evaluate_for_bitsets(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            run_count_first,
+        ));
+    };
+    if max_drawdown_gate < 0.0
+        || !matches!(ctx.stats_detail, StatsDetail::Core)
+        || ctx.stacking_mode() != StackingMode::NoStacking
+    {
+        return SearchEvaluation::subset_evidence_safe(evaluate_for_bitsets(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            run_count_first,
+        ));
+    }
+
+    let Some(reward_series) = ctx.rewards() else {
+        return SearchEvaluation::subset_evidence_safe(evaluate_for_bitsets(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            run_count_first,
+        ));
+    };
+
+    let target = ctx.target();
+    let max_len = combo_bitsets
+        .first()
+        .map(|bitset| bitset.len.min(target.len()))
+        .unwrap_or(0);
+    let scan_gate = ctx.trade_gate_bitset();
+    if run_count_first {
+        if let Some(smallest) = combo_bitsets.first() {
+            if smallest.support < min_sample_size {
+                return SearchEvaluation::subset_evidence_safe(StatSummary::under_min(
+                    depth,
+                    smallest.support,
+                ));
+            }
+        }
+    }
+    if combo_bitsets.is_empty() || max_len == 0 {
+        return SearchEvaluation::subset_evidence_safe(evaluate_for_bitsets(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            run_count_first,
+        ));
+    }
+    if run_count_first {
+        if let Some(stat) =
+            count_first_under_min(depth, combo_bitsets, max_len, scan_gate, min_sample_size)
+        {
+            return SearchEvaluation::subset_evidence_safe(stat);
+        }
+    }
+
+    evaluate_core_no_stacking_with_drawdown_stop(
+        depth,
+        ctx,
+        combo_bitsets,
+        min_sample_size,
+        max_len,
+        reward_series,
+        max_drawdown_gate,
+    )
+}
+
+fn evaluate_core_no_stacking_with_drawdown_stop(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    max_drawdown_gate: f64,
+) -> SearchEvaluation {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let position_sizing = ctx.position_sizing();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let min_contracts = ctx.min_contracts();
+    let max_contracts = ctx.max_contracts();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut stopped_by_drawdown = false;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        min_contracts,
+        max_contracts,
+        ctx.margin_per_contract_dollar(),
+    );
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return true;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        match position_sizing {
+            PositionSizingMode::Fractional => acc.push_fractional(rr_net),
+            PositionSizingMode::Contracts => {
+                let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
+                acc.push_contracts(rr_net, rpc);
+            }
+        }
+        if target[idx] {
+            label_hits += 1;
+        }
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+
+        if acc.max_drawdown_abs() > max_drawdown_gate {
+            stopped_by_drawdown = true;
+            return false;
+        }
+        true
+    };
+
+    let scan =
+        scan_bitsets_scalar_dyn_gated_until(combo_bitsets, max_len, scan_gate, None, &mut on_hit);
+
+    if total < min_sample_size && !stopped_by_drawdown {
+        let mut stat = StatSummary::under_min(depth, total);
+        stat.mask_hits = scan.mask_hits;
+        return SearchEvaluation::subset_evidence_safe(stat);
+    }
+
+    let mut stat = acc.finalize(depth, label_hits, ctx.equity_time_years());
+    stat.mask_hits = scan.mask_hits;
+    if stopped_by_drawdown || !scan.completed {
+        SearchEvaluation::stopped_by_drawdown(stat)
+    } else {
+        SearchEvaluation::subset_evidence_safe(stat)
     }
 }
 

@@ -47,7 +47,9 @@ Important flags:
 
 `comb` always writes `barsmith.log` into the run folder. GPU-assisted runs log
 the selected adapter plus per-batch count-first timing so later audits can see
-whether a run used the accelerator or the CPU reference path.
+whether a run used the accelerator or the CPU reference path. Core-mode search
+logs also include drawdown-stopped candidate counts when `--max-drawdown`
+short-circuits formulas that can no longer be stored.
 
 ## `results`
 
