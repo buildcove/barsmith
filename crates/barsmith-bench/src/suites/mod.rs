@@ -3,6 +3,7 @@ mod cli;
 mod comb_depth;
 mod comb_eval;
 mod combinator;
+mod gpu_count_first;
 mod stats;
 #[cfg(feature = "target-generation")]
 mod target_generation;
@@ -44,13 +45,14 @@ pub fn run_suite(args: &RunArgs, warnings: &mut Vec<String>) -> Result<Vec<Bench
         "stats" => stats::run(args),
         "comb-eval" => comb_eval::run(args),
         "comb-depth5" => comb_depth::run_depth5(args),
+        "gpu-count-first" => gpu_count_first::run(args),
         "target-generation" => run_target_generation(args),
         "comb-cli" => cli::run_comb_cli(args, warnings),
         "results-cli" => cli::run_results_cli(args, warnings),
         "strict-eval" | "formula-eval" => cli::run_strict_eval(args, warnings),
         "select-validate" | "selection-workflow" => cli::run_select_validate(args, warnings),
         other => Err(anyhow!(
-            "unknown suite '{other}'; expected smoke, all, combinator, comb-eval, comb-depth5, target-generation, bitset, stats, comb-cli, results-cli, strict-eval, or select-validate"
+            "unknown suite '{other}'; expected smoke, all, combinator, comb-eval, comb-depth5, gpu-count-first, target-generation, bitset, stats, comb-cli, results-cli, strict-eval, or select-validate"
         )),
     }
 }

@@ -304,6 +304,8 @@ fn comb_args(
         args.workers.to_string(),
         "--max-combos".to_string(),
         args.max_combos.to_string(),
+        "--eval-device".to_string(),
+        args.eval_device.clone(),
         "--stats-detail".to_string(),
         "core".to_string(),
         "--report".to_string(),

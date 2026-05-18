@@ -23,7 +23,7 @@ pub enum Command {
 #[derive(Args, Debug, Clone)]
 pub struct RunArgs {
     /// Suite to run: smoke, all, combinator, comb-eval, comb-depth5,
-    /// target-generation, bitset, stats, comb-cli, results-cli,
+    /// gpu-count-first, target-generation, bitset, stats, comb-cli, results-cli,
     /// strict-eval, or select-validate.
     /// target-generation requires --features target-generation.
     #[arg(long = "suite", default_value = "smoke")]
@@ -71,6 +71,13 @@ pub struct RunArgs {
 
     #[arg(long = "workers", default_value_t = 1)]
     pub workers: usize,
+
+    /// Device mode forwarded to CLI combination benchmarks.
+    ///
+    /// `auto` uses GPU count-first pruning when the runtime backend is
+    /// available and falls back to the CPU reference path otherwise.
+    #[arg(long = "eval-device", default_value = "auto")]
+    pub eval_device: String,
 
     /// Median regression budget recorded in the benchmark report.
     #[arg(long = "median-budget-pct", default_value_t = 3.0)]

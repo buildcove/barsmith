@@ -40,6 +40,8 @@ Performance:
 ```bash
 scripts/benchmark_smoke.sh
 BARSMITH_PERF_SUITE=comb-depth5 scripts/performance_gate.sh
+BARSMITH_PERF_SUITE=gpu-count-first scripts/performance_gate.sh
+BARSMITH_EVAL_DEVICE=gpu BARSMITH_PERF_SUITE=comb-cli scripts/performance_gate.sh
 ```
 
 ## Advisory CI

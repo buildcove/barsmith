@@ -14,7 +14,7 @@ target-generation = ["dep:barsmith_target_kit"]
 
 [dependencies]
 anyhow = "1.0.102"
-barsmith_core = { package = "barsmith-core", path = "../barsmith-core", version = "0.1.0", features = ["bench-api", "simd-eval"] }
+barsmith_core = { package = "barsmith-core", path = "../barsmith-core", version = "0.1.0", features = ["bench-api", "simd-eval", "gpu"] }
 chrono = { version = "0.4.41", default-features = false, features = ["clock", "std", "serde"] }
 clap = { version = "4.6", features = ["derive"] }
 barsmith_target_kit = { package = "barsmith-target-kit", path = "../barsmith-target-kit", version = "0.1.0", features = ["bench-api"], optional = true }

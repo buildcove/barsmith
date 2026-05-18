@@ -555,6 +555,34 @@ impl CumulativeStore {
         enumerated_count: usize,
         batch_start_offset: u64,
     ) -> Result<Option<PathBuf>> {
+        let resume_offsets: Vec<u64> = (0..combinations.len())
+            .map(|idx| batch_start_offset + idx as u64)
+            .collect();
+        self.ingest_with_enumerated_offsets(combinations, stats, &resume_offsets, enumerated_count)
+    }
+
+    /// Ingest stored combinations with their true global enumeration offsets.
+    ///
+    /// `enumerated_count` still advances resume metadata by the full batch
+    /// size. `resume_offsets` records where each stored row came from inside
+    /// that batch, even when most combinations were pruned or failed storage
+    /// thresholds.
+    pub fn ingest_with_enumerated_offsets(
+        &mut self,
+        combinations: &[String],
+        stats: &[StatSummary],
+        resume_offsets: &[u64],
+        enumerated_count: usize,
+    ) -> Result<Option<PathBuf>> {
+        if combinations.len() != stats.len() || combinations.len() != resume_offsets.len() {
+            return Err(anyhow!(
+                "Stored batch columns have different lengths: combinations={}, stats={}, resume_offsets={}",
+                combinations.len(),
+                stats.len(),
+                resume_offsets.len()
+            ));
+        }
+
         let mut build_ms: u64 = 0;
         let mut parquet_ms: u64 = 0;
         let mut meta_ms: u64 = 0;
@@ -562,7 +590,7 @@ impl CumulativeStore {
 
         if !combinations.is_empty() {
             let build_start = Instant::now();
-            let mut df = self.build_batch_frame(combinations, stats, batch_start_offset)?;
+            let mut df = self.build_batch_frame(combinations, stats, resume_offsets)?;
             build_ms = (build_start.elapsed().as_secs_f32() * 1000.0).round() as u64;
 
             let filename = format!("part-{:016}.parquet", self.batch_counter);
@@ -766,7 +794,7 @@ impl CumulativeStore {
         &self,
         combinations: &[String],
         stats: &[StatSummary],
-        batch_start_offset: u64,
+        resume_offsets: &[u64],
     ) -> Result<DataFrame> {
         let count = combinations.len();
         let combination_text = combinations.to_vec();
@@ -775,9 +803,6 @@ impl CumulativeStore {
         let dir_col = vec![self.direction.clone(); count];
         let target_col = vec![self.target.clone(); count];
         let processed_at = vec![Utc::now().format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(); count];
-        let resume_offsets: Vec<u64> = (0..count)
-            .map(|idx| batch_start_offset + idx as u64)
-            .collect();
 
         let mut columns = vec![
             Column::new("csv_hash".into(), csv_col),
@@ -785,7 +810,7 @@ impl CumulativeStore {
             Column::new("target".into(), target_col),
             Column::new("combination".into(), combination_text),
             Column::new("processed_at".into(), processed_at),
-            Column::new("resume_offset".into(), resume_offsets),
+            Column::new("resume_offset".into(), resume_offsets.to_vec()),
         ];
 
         macro_rules! push_series {

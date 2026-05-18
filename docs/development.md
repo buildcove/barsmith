@@ -15,6 +15,25 @@ scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
 
+Release gates use the same optimized release profile as production runs. On
+memory-constrained laptops the scripts may cap Cargo build jobs while leaving
+runtime parallelism untouched. Override with `BARSMITH_CARGO_BUILD_JOBS=all`
+only when the release build is stable on that machine.
+
+For device-sensitive comb work, run a CPU reference gate plus the direct GPU
+count-first gate on Apple Silicon. The direct GPU suite is the hard signal for
+the accelerator because tiny end-to-end CLI runs are dominated by process
+startup, shader setup, and readback overhead.
+
+```bash
+BARSMITH_EVAL_DEVICE=cpu scripts/performance_gate.sh
+BARSMITH_PERF_SUITE=gpu-count-first scripts/performance_gate.sh
+BARSMITH_EVAL_DEVICE=gpu BARSMITH_PERF_SUITE=comb-cli scripts/performance_gate.sh
+```
+
+Treat the GPU `comb-cli` gate as an integration smoke unless it is configured
+with a production-shape fixture and same-device baseline.
+
 For install validation:
 
 ```bash

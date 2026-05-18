@@ -175,7 +175,7 @@ fn log_invocation(log_file: Option<&PathBuf>) {
         .collect();
     let ancestors = collect_ancestor_processes(6);
 
-    tracing::info!("==================== new barsmith run ====================");
+    tracing::info!("Starting Barsmith run");
     tracing::info!(
         version = %version_line(),
         cwd = ?cwd,

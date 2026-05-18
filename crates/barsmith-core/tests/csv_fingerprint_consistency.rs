@@ -5,7 +5,10 @@ use barsmith_core::stats::StatSummary;
 use barsmith_core::storage::CumulativeStore;
 use barsmith_core::{
     Config, Direction, ReportMetricsMode,
-    config::{EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail, StopDistanceUnit},
+    config::{
+        EvalDevice, EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail,
+        StopDistanceUnit,
+    },
 };
 use tempfile::tempdir;
 
@@ -42,6 +45,7 @@ fn base_config(csv_path: &std::path::Path, output_dir: &std::path::Path) -> Conf
         catalog_hash: None,
         stats_detail: StatsDetail::Full,
         eval_profile: EvalProfileMode::Off,
+        eval_device: EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

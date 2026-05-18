@@ -5,7 +5,10 @@ use anyhow::Result;
 use barsmith_core::{
     Config, Direction, FeatureDescriptor, PermutationPipeline, ReportMetricsMode,
     combinator::total_combinations,
-    config::{EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail, StopDistanceUnit},
+    config::{
+        EvalDevice, EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail,
+        StopDistanceUnit,
+    },
 };
 use tempfile::tempdir;
 
@@ -59,6 +62,7 @@ timestamp,is_green,feat_a,feat_b
         catalog_hash: None,
         stats_detail: StatsDetail::Full,
         eval_profile: EvalProfileMode::Off,
+        eval_device: EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

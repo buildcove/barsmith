@@ -167,6 +167,11 @@ impl BitsetCatalog {
     pub(crate) fn get_by_index(&self, index: usize) -> Option<&BitsetMask> {
         self.bitsets.get(index)
     }
+
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    pub(crate) fn masks(&self) -> &[BitsetMask] {
+        &self.bitsets
+    }
 }
 
 #[allow(dead_code)]
@@ -279,6 +284,289 @@ pub(crate) fn scan_bitsets_scalar_precombined_gated(
             on_hit,
         ),
         _ => scan_bitsets_many_gated(combo_bitsets, max_len, gate, on_hit),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BitsetCount {
+    pub(crate) mask_hits: usize,
+    pub(crate) gated_hits: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CountUntilMin {
+    pub(crate) count: BitsetCount,
+    pub(crate) reached_min: bool,
+}
+
+#[allow(dead_code)]
+pub(crate) fn count_bitsets_precombined_gated(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+) -> BitsetCount {
+    if combo_bitsets.is_empty() || max_len == 0 {
+        return BitsetCount {
+            mask_hits: 0,
+            gated_hits: 0,
+        };
+    }
+
+    match combo_bitsets {
+        [one] => count_bitsets_fixed_gated([*one], max_len, gate),
+        [first, second] => count_bitsets_fixed_gated([*first, *second], max_len, gate),
+        [first, second, third] => {
+            count_bitsets_fixed_gated([*first, *second, *third], max_len, gate)
+        }
+        [first, second, third, fourth] => {
+            count_bitsets_fixed_gated([*first, *second, *third, *fourth], max_len, gate)
+        }
+        [first, second, third, fourth, fifth] => {
+            count_bitsets_fixed_gated([*first, *second, *third, *fourth, *fifth], max_len, gate)
+        }
+        _ => count_bitsets_many_gated(combo_bitsets, max_len, gate),
+    }
+}
+
+pub(crate) fn count_bitsets_until_min_gated(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    min_gated_hits: usize,
+) -> CountUntilMin {
+    if min_gated_hits == 0 {
+        return CountUntilMin {
+            count: BitsetCount {
+                mask_hits: 0,
+                gated_hits: 0,
+            },
+            reached_min: true,
+        };
+    }
+    if combo_bitsets.is_empty() || max_len == 0 {
+        return CountUntilMin {
+            count: BitsetCount {
+                mask_hits: 0,
+                gated_hits: 0,
+            },
+            reached_min: false,
+        };
+    }
+
+    match combo_bitsets {
+        [one] => count_until_min_fixed_gated([*one], max_len, gate, min_gated_hits),
+        [first, second] => {
+            count_until_min_fixed_gated([*first, *second], max_len, gate, min_gated_hits)
+        }
+        [first, second, third] => {
+            count_until_min_fixed_gated([*first, *second, *third], max_len, gate, min_gated_hits)
+        }
+        [first, second, third, fourth] => count_until_min_fixed_gated(
+            [*first, *second, *third, *fourth],
+            max_len,
+            gate,
+            min_gated_hits,
+        ),
+        [first, second, third, fourth, fifth] => count_until_min_fixed_gated(
+            [*first, *second, *third, *fourth, *fifth],
+            max_len,
+            gate,
+            min_gated_hits,
+        ),
+        _ => count_until_min_many_gated(combo_bitsets, max_len, gate, min_gated_hits),
+    }
+}
+
+#[inline]
+#[allow(dead_code)]
+fn count_bitsets_fixed_gated<const N: usize>(
+    masks: [&BitsetMask; N],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+) -> BitsetCount {
+    let words_len = common_words_len(&masks, max_len);
+    count_words_gated(max_len, words_len, gate, |word_index| {
+        let mut combined = u64::MAX;
+        for bitset in masks {
+            combined &= bitset.words[word_index];
+        }
+        combined
+    })
+}
+
+#[inline]
+fn count_until_min_fixed_gated<const N: usize>(
+    masks: [&BitsetMask; N],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    min_gated_hits: usize,
+) -> CountUntilMin {
+    let words_len = common_words_len(&masks, max_len);
+    count_words_until_min(max_len, words_len, gate, min_gated_hits, |word_index| {
+        let mut combined = u64::MAX;
+        for bitset in masks {
+            combined &= bitset.words[word_index];
+        }
+        combined
+    })
+}
+
+#[allow(dead_code)]
+fn count_bitsets_many_gated(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+) -> BitsetCount {
+    let words_len = common_words_len(combo_bitsets, max_len);
+    count_words_gated(max_len, words_len, gate, |word_index| {
+        let mut combined = u64::MAX;
+        for bitset in combo_bitsets {
+            combined &= bitset.words[word_index];
+        }
+        combined
+    })
+}
+
+fn count_until_min_many_gated(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    gate: Option<&BitsetMask>,
+    min_gated_hits: usize,
+) -> CountUntilMin {
+    let words_len = common_words_len(combo_bitsets, max_len);
+    count_words_until_min(max_len, words_len, gate, min_gated_hits, |word_index| {
+        let mut combined = u64::MAX;
+        for bitset in combo_bitsets {
+            combined &= bitset.words[word_index];
+        }
+        combined
+    })
+}
+
+#[allow(dead_code)]
+fn count_words_gated<C>(
+    max_len: usize,
+    words_len: usize,
+    gate: Option<&BitsetMask>,
+    mut combine_word: C,
+) -> BitsetCount
+where
+    C: FnMut(usize) -> u64,
+{
+    if words_len == 0 {
+        return BitsetCount {
+            mask_hits: 0,
+            gated_hits: 0,
+        };
+    }
+
+    let max_words_len = max_len.div_ceil(64);
+    let words_len = max_words_len.min(words_len);
+    let rem = max_len % 64;
+    let last_mask = if rem == 0 {
+        u64::MAX
+    } else {
+        (1u64 << rem) - 1
+    };
+    let mut mask_hits = 0usize;
+    let mut gated_hits = 0usize;
+
+    for word_index in 0..words_len {
+        let mut combined = combine_word(word_index);
+        if word_index + 1 == max_words_len {
+            combined &= last_mask;
+        }
+        mask_hits += combined.count_ones() as usize;
+
+        if combined == 0 {
+            continue;
+        }
+
+        let gated = if let Some(gate) = gate {
+            if word_index < gate.words.len() {
+                combined & gate.words[word_index]
+            } else {
+                0
+            }
+        } else {
+            combined
+        };
+        gated_hits += gated.count_ones() as usize;
+    }
+
+    BitsetCount {
+        mask_hits,
+        gated_hits,
+    }
+}
+
+fn count_words_until_min<C>(
+    max_len: usize,
+    words_len: usize,
+    gate: Option<&BitsetMask>,
+    min_gated_hits: usize,
+    mut combine_word: C,
+) -> CountUntilMin
+where
+    C: FnMut(usize) -> u64,
+{
+    if words_len == 0 {
+        return CountUntilMin {
+            count: BitsetCount {
+                mask_hits: 0,
+                gated_hits: 0,
+            },
+            reached_min: false,
+        };
+    }
+
+    let max_words_len = max_len.div_ceil(64);
+    let words_len = max_words_len.min(words_len);
+    let rem = max_len % 64;
+    let last_mask = if rem == 0 {
+        u64::MAX
+    } else {
+        (1u64 << rem) - 1
+    };
+    let mut mask_hits = 0usize;
+    let mut gated_hits = 0usize;
+
+    for word_index in 0..words_len {
+        let mut combined = combine_word(word_index);
+        if word_index + 1 == max_words_len {
+            combined &= last_mask;
+        }
+        mask_hits += combined.count_ones() as usize;
+
+        if combined != 0 {
+            let gated = if let Some(gate) = gate {
+                if word_index < gate.words.len() {
+                    combined & gate.words[word_index]
+                } else {
+                    0
+                }
+            } else {
+                combined
+            };
+            gated_hits += gated.count_ones() as usize;
+            if gated_hits >= min_gated_hits {
+                return CountUntilMin {
+                    count: BitsetCount {
+                        mask_hits,
+                        gated_hits,
+                    },
+                    reached_min: true,
+                };
+            }
+        }
+    }
+
+    CountUntilMin {
+        count: BitsetCount {
+            mask_hits,
+            gated_hits,
+        },
+        reached_min: false,
     }
 }
 
@@ -1223,6 +1511,48 @@ mod tests {
 
         assert_eq!(combined_total, separate_total);
         assert_eq!(combined_hits, separate_hits);
+    }
+
+    #[test]
+    fn count_first_matches_gated_scan_counts() {
+        let first = BitsetMask::from_bools(&[
+            true, true, false, true, true, true, false, true, true, false,
+        ]);
+        let second = BitsetMask::from_bools(&[
+            true, false, true, true, true, false, true, true, false, true,
+        ]);
+        let gate = BitsetMask::from_bools(&[
+            false, true, true, true, false, true, false, true, true, false,
+        ]);
+
+        let mut hits = Vec::new();
+        let scan_total = scan_bitsets_scalar_precombined_gated(
+            &[&first, &second],
+            10,
+            Some(&gate),
+            &mut |idx| hits.push(idx),
+        );
+        let count = count_bitsets_precombined_gated(&[&first, &second], 10, Some(&gate));
+
+        assert_eq!(count.mask_hits, scan_total);
+        assert_eq!(count.gated_hits, hits.len());
+    }
+
+    #[test]
+    fn count_until_min_stops_after_enough_gated_hits() {
+        let dense = BitsetMask::from_bools(&[true; 130]);
+        let gate_values: Vec<bool> = (0..130).map(|idx| idx % 2 == 0).collect();
+        let gate = BitsetMask::from_bools(&gate_values);
+
+        let partial = count_bitsets_until_min_gated(&[&dense], 130, Some(&gate), 3);
+        assert!(partial.reached_min);
+        assert_eq!(partial.count.gated_hits, 32);
+        assert_eq!(partial.count.mask_hits, 64);
+
+        let full = count_bitsets_until_min_gated(&[&dense], 130, Some(&gate), 100);
+        assert!(!full.reached_min);
+        assert_eq!(full.count.gated_hits, 65);
+        assert_eq!(full.count.mask_hits, 130);
     }
 
     #[test]

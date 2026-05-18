@@ -36,6 +36,21 @@ pub enum StopDistanceUnit {
     Ticks,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EvalDevice {
+    /// CPU-only evaluation. This is the deterministic reference path.
+    Cpu,
+    /// Require GPU count-first pruning. Fails if the backend cannot initialize.
+    Gpu,
+    /// Use GPU count-first pruning when the runtime self-check passes, otherwise use CPU.
+    Auto,
+}
+
+fn default_eval_device() -> EvalDevice {
+    EvalDevice::Auto
+}
+
 fn default_stop_distance_unit() -> StopDistanceUnit {
     StopDistanceUnit::Points
 }
@@ -134,6 +149,13 @@ pub struct Config {
     /// additional timing breakdowns for the evaluation phase (eval_ms).
     #[serde(default)]
     pub eval_profile: EvalProfileMode,
+
+    /// Runtime device selection for exact count-first pruning.
+    ///
+    /// Full statistics remain CPU-owned; the GPU path is an accelerator for
+    /// rejecting combinations that cannot reach the sample floor.
+    #[serde(default = "default_eval_device")]
+    pub eval_device: EvalDevice,
 
     /// Optional sampling rate for eval-time profiling. When > 1, only
     /// ~1/N combinations are instrumented (based on a deterministic hash

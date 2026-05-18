@@ -14,8 +14,9 @@ use std::fs;
 
 use crate::batch_tuning::{BatchTimingSnapshot, BatchTuner};
 use crate::combinator::{FeaturePools, IndexCombinationBatcher, total_combinations};
-use crate::config::{Config, EvalProfileMode, PositionSizingMode, StatsDetail};
+use crate::config::{Config, EvalDevice, EvalProfileMode, PositionSizingMode, StatsDetail};
 use crate::data::ColumnarData;
+use crate::device::GpuCountFirstEngine;
 use crate::feature::{ComparisonOperator, ComparisonSpec, FeatureCategory, FeatureDescriptor};
 use crate::mask::MaskCache;
 use crate::progress::ProgressTracker;
@@ -219,8 +220,8 @@ enum StoreMsg {
     Ingest {
         combinations: Vec<String>,
         stats: Vec<StatSummary>,
+        resume_offsets: Vec<u64>,
         enumerated_count: usize,
-        batch_start_offset: u64,
     },
     Flush,
 }
@@ -470,6 +471,7 @@ impl PermutationPipeline {
                 min_sample = %format_int(self.config.min_sample_size as u64),
                 n_workers = %format_int(self.config.n_workers as u64),
                 batch_size = %format_int(self.config.batch_size as u64),
+                eval_device = ?self.config.eval_device,
                 resume_offset = %format_int(self.config.resume_offset),
                 limit = ?self.config.max_combos,
                 output = %self.config.output_dir.display(),
@@ -583,6 +585,44 @@ impl PermutationPipeline {
         let bitset_catalog =
             stats::build_bitset_catalog(&eval_ctx, self.feature_pools.descriptors())
                 .with_context(|| "Failed to build bitset catalog for evaluation")?;
+        let mut gpu_count_first = match self.config.eval_device {
+            EvalDevice::Cpu => {
+                info!("Eval device: CPU reference path");
+                None
+            }
+            EvalDevice::Gpu | EvalDevice::Auto if bitset_catalog.masks().is_empty() => {
+                info!("GPU count-first pruning skipped because the effective catalog is empty");
+                None
+            }
+            EvalDevice::Gpu | EvalDevice::Auto => match GpuCountFirstEngine::new(
+                &bitset_catalog,
+                eval_ctx.trade_gate_bitset(),
+                eval_ctx.target().len(),
+            ) {
+                Ok(engine) => {
+                    info!(
+                        adapter = %engine.adapter_name(),
+                        backend = %engine.backend(),
+                        chunk_combos = %format_int(engine.chunk_combos() as u64),
+                        workgroup_size = engine.workgroup_size(),
+                        "GPU count-first pruning initialized"
+                    );
+                    Some(engine)
+                }
+                Err(error) if self.config.eval_device == EvalDevice::Gpu => {
+                    return Err(error).context(
+                        "--eval-device gpu requires a compatible GPU count-first backend",
+                    );
+                }
+                Err(error) => {
+                    warn!(
+                        ?error,
+                        "GPU count-first pruning unavailable; auto mode will use the CPU path"
+                    );
+                    None
+                }
+            },
+        };
 
         let feature_stats = summarize_features(self.feature_pools.descriptors());
         let theoretical = total_combinations(feature_stats.total, self.config.max_depth);
@@ -834,6 +874,7 @@ impl PermutationPipeline {
         let mut total_eval_secs: f32 = 0.0;
         let mut total_ingest_secs: f32 = 0.0;
         let mut total_subset_save_secs: f32 = 0.0;
+        let mut total_gpu_count_secs: f32 = 0.0;
         let mut total_policy_skipped: u64 = 0;
         let mut timing_history: Vec<BatchTimingSnapshot> = Vec::new();
         let mut effective_batch_size = self.config.batch_size.max(1);
@@ -921,14 +962,14 @@ impl PermutationPipeline {
                                 StoreMsg::Ingest {
                                     combinations,
                                     stats,
+                                    resume_offsets,
                                     enumerated_count,
-                                    batch_start_offset,
                                 } => {
-                                    let parquet_path = store.ingest_with_enumerated(
+                                    let parquet_path = store.ingest_with_enumerated_offsets(
                                         &combinations,
                                         &stats,
+                                        &resume_offsets,
                                         enumerated_count,
-                                        batch_start_offset,
                                     )?;
                                     if let Some(dest) = &s3_destination {
                                         let start = Instant::now();
@@ -1125,6 +1166,66 @@ impl PermutationPipeline {
                 // total_evaluated is updated after we know how many combinations
                 // we actually evaluated.
 
+                let mut gpu_under_min: Vec<Option<StatSummary>> = Vec::new();
+                let mut gpu_count_secs: f32 = 0.0;
+                if let Some(engine) = gpu_count_first.as_mut() {
+                    let gpu_start = Instant::now();
+                    match engine.count_batch(batch, &prune_flags) {
+                        Ok(result) => {
+                            gpu_under_min.resize(batch.len(), None);
+                            let mut rejected = 0usize;
+                            for (position, count) in
+                                result.positions.iter().zip(result.counts.iter())
+                            {
+                                if count.gated_hits < self.config.min_sample_size {
+                                    let mut stat = StatSummary::under_min(
+                                        batch[*position as usize].len(),
+                                        count.gated_hits,
+                                    );
+                                    stat.mask_hits = count.mask_hits;
+                                    gpu_under_min[*position as usize] = Some(stat);
+                                    rejected += 1;
+                                }
+                            }
+                            if verbose {
+                                info!(
+                                    device = "gpu",
+                                    adapter = %engine.adapter_name(),
+                                    backend = %engine.backend(),
+                                    checked = %format_int(result.metrics.device_combos as u64),
+                                    under_min = %format_int(rejected as u64),
+                                    chunks = %format_int(result.metrics.chunks as u64),
+                                    chunk_combos = %format_int(engine.chunk_combos() as u64),
+                                    workgroups = %format_int(result.metrics.workgroups as u64),
+                                    invocations = %format_int(result.metrics.invocations as u64),
+                                    words_per_mask = result.metrics.words_per_mask,
+                                    upload_bytes = %format_int(result.metrics.upload_bytes),
+                                    output_bytes = %format_int(result.metrics.output_bytes),
+                                    buffer_reuse_hits = %format_int(result.metrics.buffer_reuse_hits as u64),
+                                    buffer_reallocations = %format_int(result.metrics.buffer_reallocations as u64),
+                                    pack_ms = %format_int(result.metrics.pack_ms),
+                                    upload_ms = %format_int(result.metrics.upload_ms),
+                                    gpu_ms = %format_int(result.metrics.gpu_ms),
+                                    readback_ms = %format_int(result.metrics.readback_ms),
+                                    total_ms = %format_int((gpu_start.elapsed().as_secs_f32() * 1000.0).round() as u64),
+                                    "GPU count-first batch completed"
+                                );
+                            }
+                            gpu_count_secs = gpu_start.elapsed().as_secs_f32();
+                        }
+                        Err(error) if self.config.eval_device == EvalDevice::Gpu => {
+                            return Err(error).context("GPU count-first batch failed");
+                        }
+                        Err(error) => {
+                            warn!(
+                                ?error,
+                                "GPU count-first batch failed; auto mode will continue on CPU"
+                            );
+                            gpu_count_first = None;
+                        }
+                    }
+                }
+
                 let eval_profile_mode = self.config.eval_profile;
                 let eval_profile_sample_rate = self.config.eval_profile_sample_rate.max(1);
                 let eval_start = Instant::now();
@@ -1139,13 +1240,28 @@ impl PermutationPipeline {
                     // this catalog without additional locking.
                     let bitsets = &bitset_catalog;
                     let min_sample_size = self.config.min_sample_size;
+                    let gpu_under_min_ref = &gpu_under_min;
+                    let gpu_counted = gpu_under_min_ref.len() == batch.len();
                     let summaries = pool.install(|| {
                         batch
                             .par_iter()
                             .zip(prune_flags.par_iter())
-                            .map(|(indices, &prune)| {
+                            .enumerate()
+                            .map(|(idx, (indices, &prune))| {
                                 if prune != 0 {
                                     Ok(None)
+                                } else if let Some(stat) =
+                                    gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
+                                {
+                                    Ok(Some(stat.clone()))
+                                } else if gpu_counted {
+                                    stats::evaluate_combination_indices_after_count_first(
+                                        indices,
+                                        &eval_ctx,
+                                        bitsets,
+                                        min_sample_size,
+                                    )
+                                    .map(Some)
                                 } else {
                                     stats::evaluate_combination_indices(
                                         indices,
@@ -1162,13 +1278,30 @@ impl PermutationPipeline {
                 } else {
                     let bitsets = &bitset_catalog;
                     let min_sample_size = self.config.min_sample_size;
+                    let gpu_under_min_ref = &gpu_under_min;
+                    let gpu_counted = gpu_under_min_ref.len() == batch.len();
                     let profiled = pool.install(|| {
                         batch
                             .par_iter()
                             .zip(prune_flags.par_iter())
-                            .map(|(indices, &prune)| {
+                            .enumerate()
+                            .map(|(idx, (indices, &prune))| {
                                 if prune != 0 {
                                     Ok(None)
+                                } else if let Some(stat) =
+                                    gpu_under_min_ref.get(idx).and_then(|value| value.as_ref())
+                                {
+                                    Ok(Some((stat.clone(), stats::EvalProfileTotals::default())))
+                                } else if gpu_counted {
+                                    stats::evaluate_combination_indices_profiled_after_count_first(
+                                        indices,
+                                        &eval_ctx,
+                                        bitsets,
+                                        min_sample_size,
+                                        eval_profile_mode,
+                                        eval_profile_sample_rate,
+                                    )
+                                    .map(Some)
                                 } else {
                                     stats::evaluate_combination_indices_profiled(
                                         indices,
@@ -1207,6 +1340,7 @@ impl PermutationPipeline {
                 // storage-eligible subset is persisted to cumulative results.
                 let mut store_combinations: Vec<String> = Vec::new();
                 let mut store_stats: Vec<stats::StatSummary> = Vec::new();
+                let mut store_offsets: Vec<u64> = Vec::new();
                 let mut batch_evaluated: u64 = 0;
                 let mut subset_save_secs: f32 = 0.0;
                 if let Some(cache) = &mut subset_cache {
@@ -1245,7 +1379,9 @@ impl PermutationPipeline {
                 }
 
                 let dd_store = self.config.max_drawdown;
-                for (indices, maybe_stat) in batch.iter().zip(summaries.into_iter()) {
+                for (local_idx, (indices, maybe_stat)) in
+                    batch.iter().zip(summaries.into_iter()).enumerate()
+                {
                     if let Some(stat) = maybe_stat {
                         batch_evaluated += 1;
                         if stat.total_bars >= self.config.min_sample_size
@@ -1254,6 +1390,7 @@ impl PermutationPipeline {
                             let label = self.combination_label_from_indices(indices);
                             store_combinations.push(label);
                             store_stats.push(stat);
+                            store_offsets.push(batch_start_offset + local_idx as u64);
                         }
                     }
                 }
@@ -1264,8 +1401,8 @@ impl PermutationPipeline {
                 tx.send(StoreMsg::Ingest {
                     combinations: store_combinations,
                     stats: store_stats,
+                    resume_offsets: store_offsets,
                     enumerated_count,
-                    batch_start_offset,
                 })
                 .map_err(|_| anyhow::anyhow!("writer thread dropped before ingest completed"))?;
                 let continue_running = tracker.record_batch(enumerated_count);
@@ -1276,6 +1413,7 @@ impl PermutationPipeline {
                 total_eval_secs += eval_secs;
                 total_ingest_secs += ingest_secs;
                 total_subset_save_secs += subset_save_secs;
+                total_gpu_count_secs += gpu_count_secs;
 
                 if total_to_process.is_some() {
                     timing_history.push(BatchTimingSnapshot {
@@ -1317,8 +1455,12 @@ impl PermutationPipeline {
                     let enumerated = tracker.processed_since_start() as u64;
                     let resume_offset = tracker.processed() as u64;
                     let current_depth = batch.first().map(|c| c.len()).unwrap_or(0);
-                    let total_secs =
-                        enum_secs + filter_secs + eval_secs + ingest_secs + subset_save_secs;
+                    let total_secs = enum_secs
+                        + filter_secs
+                        + gpu_count_secs
+                        + eval_secs
+                        + ingest_secs
+                        + subset_save_secs;
                     let (
                         eval_profile_build_ms,
                         eval_profile_scan_ms,
@@ -1354,6 +1496,7 @@ impl PermutationPipeline {
                                     eta = %eta_human,
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     eval_profile = ?eval_profile_mode,
                                     eval_profile_sample_rate = %format_int(eval_profile_sample_rate as u64),
                                     eval_profiled_combos = %format_int(eval_profile_combos),
@@ -1385,6 +1528,7 @@ impl PermutationPipeline {
                                     eta = %eta_human,
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
@@ -1409,6 +1553,7 @@ impl PermutationPipeline {
                                     enumerated = %format_int(enumerated),
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     eval_profile = ?eval_profile_mode,
                                     eval_profile_sample_rate = %format_int(eval_profile_sample_rate as u64),
                                     eval_profiled_combos = %format_int(eval_profile_combos),
@@ -1439,6 +1584,7 @@ impl PermutationPipeline {
                                     enumerated = %format_int(enumerated),
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
@@ -1463,6 +1609,7 @@ impl PermutationPipeline {
                                     enumerated = %format_int(enumerated),
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     eval_profile = ?eval_profile_mode,
                                     eval_profile_sample_rate = %format_int(eval_profile_sample_rate as u64),
                                     eval_profiled_combos = %format_int(eval_profile_combos),
@@ -1492,6 +1639,7 @@ impl PermutationPipeline {
                                     enumerated = %format_int(enumerated),
                                     elapsed = %elapsed_human,
                                     eval_ms = %format_int((eval_secs * 1000.0).round() as u64),
+                                    gpu_count_ms = %format_int((gpu_count_secs * 1000.0).round() as u64),
                                     enumeration_ms = %format_int((enum_secs * 1000.0).round() as u64),
                                     prune = %format_int(batch_pruned as u64),
                                     policy_skip = %format_int(batch_policy_skipped as u64),
@@ -1550,9 +1698,10 @@ impl PermutationPipeline {
                 }
                 let _ = writeln!(
                     buffer,
-                    "   Phase timing (approx): enum={}, filter={}, eval={}, ingest={}, subset_save={}",
+                    "   Phase timing (approx): enum={}, filter={}, gpu_count={}, eval={}, ingest={}, subset_save={}",
                     format_duration(total_enum_secs),
                     format_duration(total_filter_secs),
+                    format_duration(total_gpu_count_secs),
                     format_duration(total_eval_secs),
                     format_duration(total_ingest_secs),
                     format_duration(total_subset_save_secs),
@@ -1565,6 +1714,7 @@ impl PermutationPipeline {
                     policy_skip = %format_int(total_policy_skipped as u128),
                     enum_secs = %format_duration(total_enum_secs),
                     filter_secs = %format_duration(total_filter_secs),
+                    gpu_count_secs = %format_duration(total_gpu_count_secs),
                     eval_secs = %format_duration(total_eval_secs),
                     ingest_secs = %format_duration(total_ingest_secs),
                     "Evaluation summary"
@@ -2333,6 +2483,7 @@ mod tests {
             catalog_hash: None,
             stats_detail: StatsDetail::Full,
             eval_profile: EvalProfileMode::Off,
+            eval_device: crate::config::EvalDevice::Cpu,
             eval_profile_sample_rate: 1,
             s3_output: None,
             s3_upload_each_batch: false,

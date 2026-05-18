@@ -268,6 +268,68 @@ impl<'a> SeekableCombinationIterator<'a> {
                 }
                 return;
             }
+            4 => {
+                let first = self.current_indices[0];
+                let second = self.current_indices[1];
+                let third = self.current_indices[2];
+                let fourth = self.current_indices[3];
+                if fourth + 1 < self.n {
+                    self.current_indices[3] = fourth + 1;
+                } else if third + 2 < self.n {
+                    let next_third = third + 1;
+                    self.current_indices[2] = next_third;
+                    self.current_indices[3] = next_third + 1;
+                } else if second + 3 < self.n {
+                    let next_second = second + 1;
+                    self.current_indices[1] = next_second;
+                    self.current_indices[2] = next_second + 1;
+                    self.current_indices[3] = next_second + 2;
+                } else if first + 4 < self.n {
+                    let next_first = first + 1;
+                    self.current_indices[0] = next_first;
+                    self.current_indices[1] = next_first + 1;
+                    self.current_indices[2] = next_first + 2;
+                    self.current_indices[3] = next_first + 3;
+                } else {
+                    self.start_next_depth();
+                }
+                return;
+            }
+            5 => {
+                let first = self.current_indices[0];
+                let second = self.current_indices[1];
+                let third = self.current_indices[2];
+                let fourth = self.current_indices[3];
+                let fifth = self.current_indices[4];
+                if fifth + 1 < self.n {
+                    self.current_indices[4] = fifth + 1;
+                } else if fourth + 2 < self.n {
+                    let next_fourth = fourth + 1;
+                    self.current_indices[3] = next_fourth;
+                    self.current_indices[4] = next_fourth + 1;
+                } else if third + 3 < self.n {
+                    let next_third = third + 1;
+                    self.current_indices[2] = next_third;
+                    self.current_indices[3] = next_third + 1;
+                    self.current_indices[4] = next_third + 2;
+                } else if second + 4 < self.n {
+                    let next_second = second + 1;
+                    self.current_indices[1] = next_second;
+                    self.current_indices[2] = next_second + 1;
+                    self.current_indices[3] = next_second + 2;
+                    self.current_indices[4] = next_second + 3;
+                } else if first + 5 < self.n {
+                    let next_first = first + 1;
+                    self.current_indices[0] = next_first;
+                    self.current_indices[1] = next_first + 1;
+                    self.current_indices[2] = next_first + 2;
+                    self.current_indices[3] = next_first + 3;
+                    self.current_indices[4] = next_first + 4;
+                } else {
+                    self.start_next_depth();
+                }
+                return;
+            }
             _ => {}
         }
 
@@ -427,6 +489,68 @@ impl SeekableIndexIterator {
                     self.current_indices[0] = next_first;
                     self.current_indices[1] = next_first + 1;
                     self.current_indices[2] = next_first + 2;
+                } else {
+                    self.start_next_depth();
+                }
+                return;
+            }
+            4 => {
+                let first = self.current_indices[0];
+                let second = self.current_indices[1];
+                let third = self.current_indices[2];
+                let fourth = self.current_indices[3];
+                if fourth + 1 < self.n {
+                    self.current_indices[3] = fourth + 1;
+                } else if third + 2 < self.n {
+                    let next_third = third + 1;
+                    self.current_indices[2] = next_third;
+                    self.current_indices[3] = next_third + 1;
+                } else if second + 3 < self.n {
+                    let next_second = second + 1;
+                    self.current_indices[1] = next_second;
+                    self.current_indices[2] = next_second + 1;
+                    self.current_indices[3] = next_second + 2;
+                } else if first + 4 < self.n {
+                    let next_first = first + 1;
+                    self.current_indices[0] = next_first;
+                    self.current_indices[1] = next_first + 1;
+                    self.current_indices[2] = next_first + 2;
+                    self.current_indices[3] = next_first + 3;
+                } else {
+                    self.start_next_depth();
+                }
+                return;
+            }
+            5 => {
+                let first = self.current_indices[0];
+                let second = self.current_indices[1];
+                let third = self.current_indices[2];
+                let fourth = self.current_indices[3];
+                let fifth = self.current_indices[4];
+                if fifth + 1 < self.n {
+                    self.current_indices[4] = fifth + 1;
+                } else if fourth + 2 < self.n {
+                    let next_fourth = fourth + 1;
+                    self.current_indices[3] = next_fourth;
+                    self.current_indices[4] = next_fourth + 1;
+                } else if third + 3 < self.n {
+                    let next_third = third + 1;
+                    self.current_indices[2] = next_third;
+                    self.current_indices[3] = next_third + 1;
+                    self.current_indices[4] = next_third + 2;
+                } else if second + 4 < self.n {
+                    let next_second = second + 1;
+                    self.current_indices[1] = next_second;
+                    self.current_indices[2] = next_second + 1;
+                    self.current_indices[3] = next_second + 2;
+                    self.current_indices[4] = next_second + 3;
+                } else if first + 5 < self.n {
+                    let next_first = first + 1;
+                    self.current_indices[0] = next_first;
+                    self.current_indices[1] = next_first + 1;
+                    self.current_indices[2] = next_first + 2;
+                    self.current_indices[3] = next_first + 3;
+                    self.current_indices[4] = next_first + 4;
                 } else {
                     self.start_next_depth();
                 }
@@ -752,6 +876,24 @@ mod tests {
         let empty: Vec<usize> = vec![];
         assert_eq!(unrank_combination(0, 5, 5), vec![0, 1, 2, 3, 4]);
         assert_eq!(unrank_combination(1, 5, 5), empty);
+    }
+
+    #[test]
+    fn index_iterator_matches_unranked_depth_four_and_five_order() {
+        let n = 9;
+        let max_depth = 5;
+        let total = total_combinations(n, max_depth);
+        let mut iter = SeekableIndexIterator::starting_at(n, max_depth, 0);
+
+        for global in 0..total {
+            let actual = iter
+                .next()
+                .expect("iterator should still have combinations");
+            let expected = unrank_global(global, n, max_depth).expect("global index should unrank");
+            assert_eq!(actual.as_slice(), expected.as_slice(), "global {global}");
+        }
+
+        assert!(iter.next().is_none());
     }
 
     #[test]

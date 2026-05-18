@@ -1561,6 +1561,7 @@ fn runtime_config(request: &FormulaEvalRequest, equity_time_years: Option<f64>) 
         catalog_hash: None,
         stats_detail: StatsDetail::Full,
         eval_profile: EvalProfileMode::Off,
+        eval_device: crate::config::EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

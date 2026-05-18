@@ -184,6 +184,7 @@ fn collect_profile(args: &RunArgs) -> CargoProfile {
         cargo_target_dir: std::env::var("CARGO_TARGET_DIR").ok(),
         features: vec![
             "crates/barsmith-core/bench-api".to_string(),
+            "crates/barsmith-core/gpu".to_string(),
             "crates/barsmith-core/simd-eval".to_string(),
         ],
     }

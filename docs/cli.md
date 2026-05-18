@@ -41,10 +41,13 @@ Important flags:
 - `--min-samples`: minimum eligible trades for stored combinations.
 - `--feature-pairs`: allow feature-to-feature comparisons from the target-owned catalog.
 - `--subset-pruning`: skip higher-depth combinations that contain known dead prefixes.
+- `--eval-device`: `auto`, `gpu`, or `cpu` for exact count-first pruning. `auto` uses the GPU backend when available and falls back to the CPU reference path.
 - `--position-sizing contracts`: use asset and stop-distance settings for contract sizing.
 - `--stop-distance-column`: explicit risk column. The example target defaults to `atr_tp_atr_stop_risk`.
 
-`comb` always writes `barsmith.log` into the run folder.
+`comb` always writes `barsmith.log` into the run folder. GPU-assisted runs log
+the selected adapter plus per-batch count-first timing so later audits can see
+whether a run used the accelerator or the CPU reference path.
 
 ## `results`
 

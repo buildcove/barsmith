@@ -76,6 +76,7 @@ fn prepare_dataset_does_not_apply_date_start_and_end_filters() -> Result<()> {
         catalog_hash: None,
         stats_detail: barsmith_core::config::StatsDetail::Full,
         eval_profile: barsmith_core::config::EvalProfileMode::Off,
+        eval_device: barsmith_core::config::EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

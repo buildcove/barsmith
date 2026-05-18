@@ -13,6 +13,8 @@ RUN_OUT="$RUNS_ROOT/comb/atr_tp_atr_stop/long/tiny_sample/golden_real"
 FORMULA_OUT="$RUNS_ROOT/forward-test/atr_tp_atr_stop/formula_fixture/2024-12-31/golden_forward"
 
 cd "$ROOT"
+source "$ROOT/scripts/cargo_build_jobs.sh"
+barsmith_configure_cargo_build_jobs
 
 if [[ ! -f "$CSV" ]]; then
   echo "Golden CSV not found: $CSV" >&2
@@ -33,8 +35,13 @@ mkdir -p "$OUT_ROOT"
 echo "== Barsmith golden smoke =="
 echo "csv=$CSV"
 echo "out=$OUT_ROOT"
+echo "cargo_build_jobs=$BARSMITH_CARGO_JOBS_LABEL"
 
-cargo build --release -p barsmith-example
+if ((${#BARSMITH_CARGO_JOBS_ARGS[@]})); then
+  cargo build "${BARSMITH_CARGO_JOBS_ARGS[@]}" --release -p barsmith-example
+else
+  cargo build --release -p barsmith-example
+fi
 
 target/release/barsmith-example \
   comb \

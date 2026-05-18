@@ -2,10 +2,13 @@ use std::fs;
 
 use anyhow::Result;
 use barsmith_core::stats::StatSummary;
-use barsmith_core::storage::CumulativeStore;
+use barsmith_core::storage::{CumulativeStore, ResultQuery, ResultRankBy};
 use barsmith_core::{
     Config, Direction, ReportMetricsMode,
-    config::{EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail, StopDistanceUnit},
+    config::{
+        EvalDevice, EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail,
+        StopDistanceUnit,
+    },
 };
 use tempfile::tempdir;
 
@@ -66,6 +69,13 @@ fn summary_with_depth(depth: usize, total: usize) -> StatSummary {
     }
 }
 
+fn summary_with_rank(total: usize, total_return: f64, calmar_ratio: f64) -> StatSummary {
+    let mut stat = summary(total);
+    stat.total_return = total_return;
+    stat.calmar_ratio = calmar_ratio;
+    stat
+}
+
 fn base_config(csv_path: &std::path::Path, output_dir: &std::path::Path) -> Config {
     Config {
         input_csv: csv_path.to_path_buf(),
@@ -99,6 +109,7 @@ fn base_config(csv_path: &std::path::Path, output_dir: &std::path::Path) -> Conf
         catalog_hash: None,
         stats_detail: StatsDetail::Full,
         eval_profile: EvalProfileMode::Off,
+        eval_device: EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,
@@ -193,6 +204,53 @@ fn resume_same_config_reuses_processed_index() -> Result<()> {
         combos.len() as u64,
         "same config and CSV should reuse resume offset from metadata"
     );
+
+    Ok(())
+}
+
+#[test]
+fn stored_rows_keep_true_enumerated_offsets() -> Result<()> {
+    let temp_dir = tempdir()?;
+    let csv_path = temp_dir.path().join("data.csv");
+    let output_dir = temp_dir.path().join("out_true_offsets");
+    fs::write(&csv_path, "timestamp,open\n2024-01-01T00:00:00Z,1\n")?;
+
+    let cfg = base_config(&csv_path, &output_dir);
+    let (mut store, resume) = CumulativeStore::new(&cfg)?;
+    assert_eq!(resume, 0);
+
+    let combos = vec![make_combo("alpha"), make_combo("gamma")];
+    let stats = vec![
+        summary_with_rank(100, 10.0, 1.0),
+        summary_with_rank(100, 20.0, 2.0),
+    ];
+    store.ingest_with_enumerated_offsets(&combos, &stats, &[42, 47], 10)?;
+    store.flush()?;
+    drop(store);
+
+    let (_store2, resume2) = CumulativeStore::new(&cfg)?;
+    assert_eq!(
+        resume2, 10,
+        "resume metadata should advance by the full enumerated batch"
+    );
+
+    let rows = barsmith_core::storage::query_result_store(&ResultQuery {
+        output_dir,
+        direction: "long".to_string(),
+        target: "is_green".to_string(),
+        min_sample_size: 1,
+        min_win_rate: 0.0,
+        max_drawdown: 50.0,
+        min_calmar: None,
+        rank_by: ResultRankBy::TotalReturn,
+        limit: 2,
+    })?;
+
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].combination, "gamma");
+    assert_eq!(rows[0].resume_offset, 47);
+    assert_eq!(rows[1].combination, "alpha");
+    assert_eq!(rows[1].resume_offset, 42);
 
     Ok(())
 }

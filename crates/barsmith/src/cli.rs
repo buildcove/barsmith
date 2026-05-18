@@ -11,8 +11,8 @@ use crate::target_semantics::{
 };
 use barsmith_core::asset::find_asset;
 use barsmith_core::config::{
-    Config, Direction, EvalProfileMode, PositionSizingMode, ReportMetricsMode, StackingMode,
-    StopDistanceUnit,
+    Config, Direction, EvalDevice, EvalProfileMode, PositionSizingMode, ReportMetricsMode,
+    StackingMode, StopDistanceUnit,
 };
 use barsmith_core::formula_eval::{EquityCurveWindowSelection, FrsScope, RankBy};
 use barsmith_core::protocol::ResearchStage;
@@ -1140,6 +1140,13 @@ pub struct CombArgs {
     #[arg(long = "profile-eval", value_enum, default_value = "off")]
     pub profile_eval: EvalProfileValue,
 
+    /// Runtime device for exact count-first pruning.
+    ///
+    /// `cpu` is the deterministic reference path; `gpu` requires a compatible
+    /// backend; `auto` uses GPU only after runtime initialization succeeds.
+    #[arg(long = "eval-device", value_enum, default_value = "auto")]
+    pub eval_device: EvalDeviceValue,
+
     /// Optional sampling rate for eval profiling. When > 1, only ~1/N
     /// combinations are instrumented (deterministically) to reduce overhead.
     #[arg(long = "profile-eval-sample-rate", default_value_t = 1)]
@@ -1405,6 +1412,7 @@ impl CombArgs {
             catalog_hash: None,
             stats_detail: self.stats_detail.to_mode(),
             eval_profile: self.profile_eval.to_mode(),
+            eval_device: self.eval_device.to_mode(),
             eval_profile_sample_rate: self.profile_eval_sample_rate.max(1),
             s3_output: self.s3_output,
             s3_upload_each_batch: self.s3_upload_each_batch,
@@ -1456,6 +1464,23 @@ impl EvalProfileValue {
             EvalProfileValue::Off => EvalProfileMode::Off,
             EvalProfileValue::Coarse => EvalProfileMode::Coarse,
             EvalProfileValue::Fine => EvalProfileMode::Fine,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum EvalDeviceValue {
+    Cpu,
+    Gpu,
+    Auto,
+}
+
+impl EvalDeviceValue {
+    fn to_mode(self) -> EvalDevice {
+        match self {
+            EvalDeviceValue::Cpu => EvalDevice::Cpu,
+            EvalDeviceValue::Gpu => EvalDevice::Gpu,
+            EvalDeviceValue::Auto => EvalDevice::Auto,
         }
     }
 }
@@ -1796,6 +1821,7 @@ mod tests {
             subset_pruning: false,
             stats_detail: StatsDetailValue::Full,
             profile_eval: EvalProfileValue::Off,
+            eval_device: EvalDeviceValue::Cpu,
             profile_eval_sample_rate: 1,
             capital: None,
             risk_pct_per_trade: None,

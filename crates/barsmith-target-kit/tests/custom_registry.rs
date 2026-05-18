@@ -161,6 +161,7 @@ fn make_config(csv_path: &Path, output_dir: &Path) -> Config {
         catalog_hash: None,
         stats_detail: barsmith_core::config::StatsDetail::Full,
         eval_profile: barsmith_core::config::EvalProfileMode::Off,
+        eval_device: barsmith_core::config::EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

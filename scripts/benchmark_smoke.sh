@@ -4,13 +4,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CSV="${BARSMITH_BENCH_CSV:-tests/data/ohlcv_tiny.csv}"
 SUITE="${BARSMITH_BENCH_SUITE:-comb-cli}"
+EVAL_DEVICE="${BARSMITH_EVAL_DEVICE:-auto}"
 SAFE_SUITE="$(printf '%s' "$SUITE" | tr -c 'A-Za-z0-9._-' '_')"
+SAFE_EVAL_DEVICE="$(printf '%s' "$EVAL_DEVICE" | tr -c 'A-Za-z0-9._-' '_')"
+case "$SUITE" in
+  all|comb-cli|results-cli|select-validate|selection-workflow)
+    SAFE_REPORT_ID="${SAFE_SUITE}-${SAFE_EVAL_DEVICE}"
+    ;;
+  *)
+    SAFE_REPORT_ID="$SAFE_SUITE"
+    ;;
+esac
 if [[ "$SUITE" == "comb-cli" ]]; then
-  DEFAULT_OUT_DIR="tmp/benchmark-smoke"
-  DEFAULT_REPORT="target/barsmith-bench/benchmark-smoke.json"
+  DEFAULT_OUT_DIR="tmp/benchmark-smoke/$SAFE_EVAL_DEVICE"
+  DEFAULT_REPORT="target/barsmith-bench/benchmark-smoke-${SAFE_EVAL_DEVICE}.json"
 else
-  DEFAULT_OUT_DIR="tmp/benchmark-smoke/$SAFE_SUITE"
-  DEFAULT_REPORT="target/barsmith-bench/benchmark-smoke-$SAFE_SUITE.json"
+  DEFAULT_OUT_DIR="tmp/benchmark-smoke/$SAFE_REPORT_ID"
+  DEFAULT_REPORT="target/barsmith-bench/benchmark-smoke-$SAFE_REPORT_ID.json"
 fi
 OUT_DIR="${BARSMITH_BENCH_OUT:-$DEFAULT_OUT_DIR}"
 MAX_DEPTH="${BARSMITH_BENCH_MAX_DEPTH:-2}"
@@ -26,13 +36,18 @@ BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
 CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith-example}"
 
 cd "$ROOT"
+# shellcheck source=scripts/cargo_build_jobs.sh
+source "$ROOT/scripts/cargo_build_jobs.sh"
+# shellcheck source=scripts/path_safety.sh
+source "$ROOT/scripts/path_safety.sh"
+barsmith_configure_cargo_build_jobs
 
 if [[ ! -f "$CSV" ]]; then
   echo "Benchmark CSV not found: $CSV" >&2
   exit 1
 fi
 
-rm -rf "$OUT_DIR"
+barsmith_clean_repo_scratch_dir "$OUT_DIR" "benchmark smoke work directory"
 mkdir -p "$(dirname "$OUT_DIR")"
 mkdir -p "$(dirname "$REPORT")"
 
@@ -41,7 +56,8 @@ echo "csv=$CSV"
 echo "suite=$SUITE"
 echo "out=$REPORT"
 echo "work_dir=$OUT_DIR/work"
-echo "max_depth=$MAX_DEPTH min_samples=$MIN_SAMPLES max_combos=$MAX_COMBOS batch_size=$BATCH_SIZE workers=$WORKERS samples=$SAMPLES warmups=$WARMUPS"
+echo "max_depth=$MAX_DEPTH min_samples=$MIN_SAMPLES max_combos=$MAX_COMBOS batch_size=$BATCH_SIZE workers=$WORKERS samples=$SAMPLES warmups=$WARMUPS eval_device=$EVAL_DEVICE"
+echo "cargo_build_jobs=$BARSMITH_CARGO_JOBS_LABEL"
 
 build_args=(--release -p barsmith-bench)
 bench_args=(
@@ -55,6 +71,7 @@ bench_args=(
   --min-samples "$MIN_SAMPLES"
   --batch-size "$BATCH_SIZE"
   --workers "$WORKERS"
+  --eval-device "$EVAL_DEVICE"
   --max-combos "$MAX_COMBOS"
   --out "$REPORT"
 )
@@ -66,7 +83,11 @@ case "$SUITE" in
     ;;
 esac
 
-cargo build "${build_args[@]}"
+if ((${#BARSMITH_CARGO_JOBS_ARGS[@]})); then
+  cargo build "${BARSMITH_CARGO_JOBS_ARGS[@]}" "${build_args[@]}"
+else
+  cargo build "${build_args[@]}"
+fi
 
 "$BENCH_BIN" "${bench_args[@]}"
 

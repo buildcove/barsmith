@@ -17,4 +17,15 @@ ignore = [
     # Revisit: remove when Polars removes or replaces the optional dependency,
     # or when cargo-audit gains feature-aware advisory filtering for this path.
     "RUSTSEC-2025-0141",
+    # RUSTSEC-2024-0436: `paste` is marked unmaintained.
+    # Path: `wgpu` 26 -> `wgpu-hal` -> `metal` -> `paste`.
+    # Status: this is a transitive Apple Metal backend dependency required for
+    # GPU count-first pruning on Apple Silicon. It is an unmaintained warning,
+    # not a known vulnerability, and first-party code does not use `paste`.
+    # Mitigation: keep the GPU backend covered by CPU parity tests and run
+    # `cargo audit --deny warnings` on every dependency change so a real
+    # vulnerability in this path fails immediately.
+    # Revisit: remove when the compatible `wgpu`/`metal` stack drops `paste` or
+    # when Barsmith moves to a direct backend that no longer depends on it.
+    "RUSTSEC-2024-0436",
 ]

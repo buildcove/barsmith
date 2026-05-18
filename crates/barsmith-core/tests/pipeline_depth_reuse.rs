@@ -5,7 +5,10 @@ use std::path::Path;
 use anyhow::Result;
 use barsmith_core::{
     Config, Direction, FeatureDescriptor, PermutationPipeline, ReportMetricsMode,
-    config::{EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail, StopDistanceUnit},
+    config::{
+        EvalDevice, EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail,
+        StopDistanceUnit,
+    },
 };
 use polars::prelude::*;
 use polars_io::prelude::ParquetReader;
@@ -49,6 +52,7 @@ fn make_config(
         catalog_hash: None,
         stats_detail: StatsDetail::Full,
         eval_profile: EvalProfileMode::Off,
+        eval_device: EvalDevice::Cpu,
         eval_profile_sample_rate: 1,
         s3_output: None,
         s3_upload_each_batch: false,

@@ -198,7 +198,7 @@ pub fn apply_forward_output_defaults(args: &mut EvalFormulasArgs, plan: &Standar
 mod tests {
     use super::*;
     use crate::cli::{
-        DirectionValue, EvalProfileValue, PositionSizingValue, ReportMetricsValue,
+        DirectionValue, EvalDeviceValue, EvalProfileValue, PositionSizingValue, ReportMetricsValue,
         StackingModeValue, StopDistanceUnitValue,
     };
     use crate::stats_detail::StatsDetailValue;
@@ -241,6 +241,7 @@ mod tests {
             subset_pruning: false,
             stats_detail: StatsDetailValue::Core,
             profile_eval: EvalProfileValue::Off,
+            eval_device: EvalDeviceValue::Cpu,
             profile_eval_sample_rate: 1,
             capital: None,
             risk_pct_per_trade: None,

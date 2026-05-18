@@ -10,6 +10,9 @@ set -euo pipefail
 
 DATA="${DATA:-$HOME/Desktop/es_30m_pre2025.csv}"
 OUT_BASE="${OUT_BASE:-tmp/profile_runs}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT/scripts/cargo_build_jobs.sh"
+barsmith_configure_cargo_build_jobs
 
 mkdir -p "$OUT_BASE"
 
@@ -22,8 +25,12 @@ run_case () {
 
   echo
   echo "== Running Barsmith: direction=${direction}, max-depth=${depth}, run-id=${label} =="
-  time cargo run --release -p barsmith-example -- \
-    comb \
+  local cargo_cmd=(cargo run)
+  if ((${#BARSMITH_CARGO_JOBS_ARGS[@]})); then
+    cargo_cmd+=("${BARSMITH_CARGO_JOBS_ARGS[@]}")
+  fi
+  cargo_cmd+=(--release -p barsmith-example -- comb)
+  time "${cargo_cmd[@]}" \
     --csv "$DATA" \
     --direction "$direction" \
     --target atr_tp_atr_stop \

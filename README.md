@@ -195,6 +195,11 @@ scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
 
+`comb` defaults to `--eval-device auto`: it uses exact GPU count-first pruning
+when available and falls back to the CPU reference path otherwise. Use
+`--eval-device gpu` for Apple Silicon performance runs that must fail if the
+accelerator is unavailable, or `--eval-device cpu` for reference comparisons.
+
 For install/release validation:
 
 ```bash

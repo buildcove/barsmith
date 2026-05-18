@@ -19,6 +19,7 @@ mod bitset;
 pub mod combinator;
 pub mod config;
 pub mod data;
+mod device;
 pub mod feature;
 pub mod formula;
 pub mod formula_eval;

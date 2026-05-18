@@ -46,6 +46,25 @@ catalog, so target extensibility stays out of the hot search loop.
 registry, then hands a columnar prepared dataset to `barsmith-core`. The search
 hot path stays free of target-specific branching.
 
+Combination search has two evaluation stages:
+
+1. Exact count-first pruning intersects feature bitsets and rejects candidates
+   that cannot reach the configured sample floor.
+2. CPU statistics evaluation handles no-stacking, reward/risk lookup, contract
+   sizing, costs, and equity simulation for the surviving candidates.
+
+`--eval-device auto` uses a GPU backend for the first stage when available.
+`--eval-device gpu` requires that backend. `--eval-device cpu` keeps the whole
+pipeline on the CPU reference path. The full stats evaluator remains CPU-owned
+so target semantics, ordering, and resume behavior stay deterministic and easy
+to audit.
+
+The GPU count-first engine owns reusable upload, output, readback, and binding
+resources. Each batch packs active combinations once, writes into those buffers,
+dispatches fixed-size workgroups, and reads back only the two counts needed by
+the CPU evaluator. This keeps target-specific logic out of the shader and avoids
+per-chunk GPU resource churn during long `comb` runs.
+
 `eval-formulas` reads an existing prepared dataset and ranked formulas, then
 uses the same sizing, stacking, FRS, overfit, stress, and plot semantics as the
 search workflow.

@@ -9,7 +9,8 @@ use smallvec::SmallVec;
 
 pub use crate::bitset::BitsetCatalog;
 use crate::bitset::{
-    BitsetMask, scan_bitsets_scalar_dyn_gated, scan_bitsets_simd_dyn_gated, sort_bitsets_by_support,
+    BitsetMask, count_bitsets_until_min_gated, scan_bitsets_scalar_dyn_gated,
+    scan_bitsets_simd_dyn_gated, sort_bitsets_by_support,
 };
 use crate::combinator::Combination;
 use crate::config::{
@@ -333,7 +334,7 @@ impl EvaluationContext {
         self.exit_indices.as_slice()
     }
 
-    fn trade_gate_bitset(&self) -> Option<&BitsetMask> {
+    pub(crate) fn trade_gate_bitset(&self) -> Option<&BitsetMask> {
         self.trade_gate_bitset.as_deref()
     }
 
@@ -568,7 +569,7 @@ impl StatSummary {
         }
     }
 
-    fn under_min(depth: usize, total_bars: usize) -> Self {
+    pub(crate) fn under_min(depth: usize, total_bars: usize) -> Self {
         Self {
             depth,
             mask_hits: total_bars,
@@ -640,6 +641,7 @@ pub fn evaluate_combination(
         ctx,
         &combo_bitsets,
         min_sample_size,
+        true,
     ))
 }
 
@@ -648,6 +650,25 @@ pub fn evaluate_combination_indices(
     ctx: &EvaluationContext,
     bitsets: &BitsetCatalog,
     min_sample_size: usize,
+) -> Result<StatSummary> {
+    evaluate_combination_indices_inner(indices, ctx, bitsets, min_sample_size, true)
+}
+
+pub(crate) fn evaluate_combination_indices_after_count_first(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+) -> Result<StatSummary> {
+    evaluate_combination_indices_inner(indices, ctx, bitsets, min_sample_size, false)
+}
+
+fn evaluate_combination_indices_inner(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+    run_count_first: bool,
 ) -> Result<StatSummary> {
     let depth = indices.len();
     let mut combo_bitsets: SmallVec<[&BitsetMask; 8]> = SmallVec::with_capacity(indices.len());
@@ -665,6 +686,7 @@ pub fn evaluate_combination_indices(
         ctx,
         &combo_bitsets,
         min_sample_size,
+        run_count_first,
     ))
 }
 
@@ -713,6 +735,26 @@ fn should_profile_indices(indices: &[usize], sample_rate: usize) -> bool {
     (hash % sample_rate as u64) == 0
 }
 
+fn count_first_under_min(
+    depth: usize,
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    scan_gate: Option<&BitsetMask>,
+    min_sample_size: usize,
+) -> Option<StatSummary> {
+    let count = count_bitsets_until_min_gated(combo_bitsets, max_len, scan_gate, min_sample_size);
+    if count.reached_min {
+        return None;
+    }
+
+    // In no-stacking mode this count is an upper bound before overlap removal.
+    // If it is already below the storage floor, a full pass cannot recover
+    // enough trades, so the combination is safely under-min.
+    let mut stat = StatSummary::under_min(depth, count.count.gated_hits);
+    stat.mask_hits = count.count.mask_hits;
+    Some(stat)
+}
+
 pub fn evaluate_combination_indices_profiled(
     indices: &[usize],
     ctx: &EvaluationContext,
@@ -721,11 +763,56 @@ pub fn evaluate_combination_indices_profiled(
     mode: EvalProfileMode,
     sample_rate: usize,
 ) -> Result<(StatSummary, EvalProfileTotals)> {
+    evaluate_combination_indices_profiled_inner(
+        indices,
+        ctx,
+        bitsets,
+        min_sample_size,
+        mode,
+        sample_rate,
+        true,
+    )
+}
+
+pub(crate) fn evaluate_combination_indices_profiled_after_count_first(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+    mode: EvalProfileMode,
+    sample_rate: usize,
+) -> Result<(StatSummary, EvalProfileTotals)> {
+    evaluate_combination_indices_profiled_inner(
+        indices,
+        ctx,
+        bitsets,
+        min_sample_size,
+        mode,
+        sample_rate,
+        false,
+    )
+}
+
+fn evaluate_combination_indices_profiled_inner(
+    indices: &[usize],
+    ctx: &EvaluationContext,
+    bitsets: &BitsetCatalog,
+    min_sample_size: usize,
+    mode: EvalProfileMode,
+    sample_rate: usize,
+    run_count_first: bool,
+) -> Result<(StatSummary, EvalProfileTotals)> {
     let do_profile =
         mode != EvalProfileMode::Off && should_profile_indices(indices, sample_rate.max(1));
     if !do_profile {
         return Ok((
-            evaluate_combination_indices(indices, ctx, bitsets, min_sample_size)?,
+            evaluate_combination_indices_inner(
+                indices,
+                ctx,
+                bitsets,
+                min_sample_size,
+                run_count_first,
+            )?,
             EvalProfileTotals::default(),
         ));
     }
@@ -742,8 +829,14 @@ pub fn evaluate_combination_indices_profiled(
     sort_bitsets_by_support(combo_bitsets.as_mut_slice());
     let build_ns = build_start.elapsed().as_nanos() as u64;
 
-    let (stat, mut profile) =
-        evaluate_for_bitsets_profiled(depth, ctx, &combo_bitsets, min_sample_size, mode);
+    let (stat, mut profile) = evaluate_for_bitsets_profiled(
+        depth,
+        ctx,
+        &combo_bitsets,
+        min_sample_size,
+        mode,
+        run_count_first,
+    );
     profile.combos_profiled = 1;
     profile.build_ns = build_ns;
     Ok((stat, profile))
@@ -756,6 +849,7 @@ fn evaluate_for_bitsets_profiled(
     combo_bitsets: &[&BitsetMask],
     min_sample_size: usize,
     mode: EvalProfileMode,
+    run_count_first: bool,
 ) -> (StatSummary, EvalProfileTotals) {
     let mut profile = EvalProfileTotals::default();
     let target = ctx.target();
@@ -776,9 +870,11 @@ fn evaluate_for_bitsets_profiled(
         .map(|bitset| bitset.len.min(target.len()))
         .unwrap_or(0);
 
-    if let Some(smallest) = combo_bitsets.first() {
-        if smallest.support < min_sample_size {
-            return (StatSummary::under_min(depth, smallest.support), profile);
+    if run_count_first {
+        if let Some(smallest) = combo_bitsets.first() {
+            if smallest.support < min_sample_size {
+                return (StatSummary::under_min(depth, smallest.support), profile);
+            }
         }
     }
 
@@ -804,6 +900,19 @@ fn evaluate_for_bitsets_profiled(
         );
         profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
         return (stat, profile);
+    }
+
+    if run_count_first {
+        let count_start = Instant::now();
+        if let Some(stat) =
+            count_first_under_min(depth, combo_bitsets, max_len, scan_gate, min_sample_size)
+        {
+            profile.scan_ns += count_start.elapsed().as_nanos() as u64;
+            profile.mask_hits += stat.mask_hits as u64;
+            profile.trades += stat.total_bars as u64;
+            return (stat, profile);
+        }
+        profile.scan_ns += count_start.elapsed().as_nanos() as u64;
     }
 
     #[cfg(feature = "simd-eval")]
@@ -1413,6 +1522,7 @@ fn evaluate_for_bitsets(
     ctx: &EvaluationContext,
     combo_bitsets: &[&BitsetMask],
     min_sample_size: usize,
+    run_count_first: bool,
 ) -> StatSummary {
     let target = ctx.target();
     let rewards = ctx.rewards();
@@ -1437,9 +1547,11 @@ fn evaluate_for_bitsets(
     // If the sparsest feature in this combination has support below the
     // minimum sample size, the intersection can never reach the threshold.
     // Reject these combinations up front without scanning any bits.
-    if let Some(smallest) = combo_bitsets.first() {
-        if smallest.support < min_sample_size {
-            return StatSummary::under_min(depth, smallest.support);
+    if run_count_first {
+        if let Some(smallest) = combo_bitsets.first() {
+            if smallest.support < min_sample_size {
+                return StatSummary::under_min(depth, smallest.support);
+            }
         }
     }
 
@@ -1463,6 +1575,15 @@ fn evaluate_for_bitsets(
             ctx.margin_per_contract_dollar(),
         );
     }
+
+    if run_count_first {
+        if let Some(stat) =
+            count_first_under_min(depth, combo_bitsets, max_len, scan_gate, min_sample_size)
+        {
+            return stat;
+        }
+    }
+
     #[cfg(feature = "simd-eval")]
     let use_simd = combo_bitsets.len() >= 2;
     #[cfg(not(feature = "simd-eval"))]
