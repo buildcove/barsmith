@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use polars::prelude::*;
 use polars_io::prelude::CsvReadOptions;
 
@@ -215,9 +215,11 @@ impl ColumnarData {
                             ));
                         }
                     };
-                    let parsed = chrono::DateTime::parse_from_rfc3339(raw)
-                        .with_context(|| format!("Failed to parse timestamp '{raw}' as RFC3339"))?;
-                    let d = parsed.date_naive();
+                    let d = parse_timestamp_date(raw).with_context(|| {
+                        format!(
+                            "Failed to parse timestamp '{raw}' as RFC3339, YYYY-MM-DD, or common naive datetime"
+                        )
+                    })?;
 
                     let mut ok = true;
                     if let Some(s) = start {
@@ -275,6 +277,27 @@ impl ColumnarData {
 
         Ok(Self::from_frame(df))
     }
+}
+
+fn parse_timestamp_date(raw: &str) -> Option<NaiveDate> {
+    DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.date_naive())
+        .ok()
+        .or_else(|| parse_naive_datetime(raw).map(|dt| dt.date()))
+        .or_else(|| NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d").ok())
+}
+
+fn parse_naive_datetime(raw: &str) -> Option<NaiveDateTime> {
+    const FORMATS: &[&str] = &[
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+    ];
+
+    FORMATS
+        .iter()
+        .find_map(|format| NaiveDateTime::parse_from_str(raw, format).ok())
 }
 
 fn remap_exit_indices(frame: &mut DataFrame, offset: i64) -> Result<()> {
@@ -382,6 +405,28 @@ mod tests {
         let original = ColumnarData::load(&csv_path)?;
         assert_eq!(original.approx_rows(), 4);
 
+        let start = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2024, 12, 31).unwrap();
+        let filtered = original.filter_by_date_range(Some(start), Some(end))?;
+        assert_eq!(filtered.approx_rows(), 2);
+
+        Ok(())
+    }
+
+    #[test]
+    fn filter_by_date_range_accepts_common_naive_timestamps() -> Result<()> {
+        let temp_dir = tempdir()?;
+        let csv_path = temp_dir.path().join("sample_naive_dates.csv");
+        std::fs::write(
+            &csv_path,
+            "timestamp,a\n\
+             2023-12-31 23:30:00,1\n\
+             2024-01-01 00:00:00,2\n\
+             2024-06-01 00:00,3\n\
+             2025-01-01T00:00:00,4\n",
+        )?;
+
+        let original = ColumnarData::load(&csv_path)?;
         let start = NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
         let end = NaiveDate::from_ymd_opt(2024, 12, 31).unwrap();
         let filtered = original.filter_by_date_range(Some(start), Some(end))?;

@@ -7,6 +7,7 @@ use barsmith_core::formula_eval::{FormulaEvaluationReport, FormulaResult};
 use barsmith_core::run_policy::{ActiveRunPolicySet, load_active_run_policies};
 use barsmith_core::storage::{ResultQuery, ResultRankBy, ResultRow, query_result_store};
 use barsmith_target_kit::TargetRegistry;
+use serde_json::json;
 
 use crate::cli::EvalFormulasArgs;
 
@@ -158,6 +159,20 @@ pub fn write_forward_closeout_files_with_registry(
     if let Some(path) = write_forward_selection_markdown(plan, report)? {
         closeout_files.push(path);
     }
+    if report.selection.is_some() {
+        closeout_files.extend(write_selection_artifact_contract(
+            plan,
+            args,
+            report,
+            ForwardManifestContext {
+                completed_at: &completed_at,
+                prepared_sha256: &prepared_sha256,
+                formulas_sha256: &formulas_sha256,
+                workflow_status: &workflow_status,
+                registry,
+            },
+        )?);
+    }
     if let Some(path) = write_overfit_markdown(plan, report)? {
         closeout_files.push(path);
     }
@@ -250,8 +265,7 @@ pub fn write_forward_closeout_files_with_registry(
                 selection_status: report
                     .selection
                     .as_ref()
-                    .and_then(|selection| selection.selected.as_ref())
-                    .map(|selected| format!("{:?}", selected.status)),
+                    .map(|selection| selection.status.as_str().to_string()),
                 diagnostic_top_post_formula_sha256: report
                     .selection
                     .as_ref()
@@ -300,6 +314,80 @@ pub fn write_forward_closeout_files_with_registry(
     Ok(())
 }
 
+fn write_selection_artifact_contract(
+    plan: &StandardOutputPlan,
+    args: &EvalFormulasArgs,
+    report: &FormulaEvaluationReport,
+    context: ForwardManifestContext<'_>,
+) -> Result<Vec<PathBuf>> {
+    let Some(selection) = &report.selection else {
+        return Ok(Vec::new());
+    };
+    let selection_policy_path = plan.output_dir.join("selection_policy.json");
+    let selection_manifest_path = plan.output_dir.join("selection_manifest.json");
+    let selection_summary_path = plan.output_dir.join("selection_summary.json");
+
+    let policy = json!({
+        "schema_version": selection.schema_version,
+        "gate_version": selection.gate_version,
+        "policy_hash": selection.policy_hash.as_str(),
+        "mode": selection.mode.as_str(),
+        "preset": selection.preset.map(|preset| preset.as_str().to_string()),
+        "policy": selection.policy,
+    });
+    write_json_atomic(&selection_policy_path, &policy)?;
+
+    let manifest = json!({
+        "schema_version": selection.schema_version,
+        "gate_version": selection.gate_version,
+        "policy_hash": selection.policy_hash.as_str(),
+        "run_id": plan.run_id.as_str(),
+        "dataset_id": plan.dataset_id.as_str(),
+        "target": plan.target.as_str(),
+        "cutoff": plan.cutoff.as_deref(),
+        "stage": report.stage,
+        "mode": selection.mode.as_str(),
+        "status": selection.status.as_str(),
+        "selectable": selection.selectable,
+        "created_at": plan.created_at,
+        "completed_at": context.completed_at,
+        "prepared_sha256": context.prepared_sha256,
+        "formulas_sha256": context.formulas_sha256,
+        "workflow_status": context.workflow_status,
+        "frs_scope": args.frs_scope.as_str(),
+        "rank_by": args.rank_by.as_str(),
+        "protocol_sha256": report.strict_protocol.as_ref().and_then(|validation| validation.protocol_sha256.clone()),
+        "formula_export_manifest_sha256": report.strict_protocol.as_ref().and_then(|validation| validation.formula_export_manifest_sha256.clone()),
+    });
+    write_json_atomic(&selection_manifest_path, &manifest)?;
+
+    let selected_formula_sha256 = selection
+        .selected
+        .as_ref()
+        .map(|selected| sha256_text(&selected.formula));
+    let summary = json!({
+        "schema_version": selection.schema_version,
+        "gate_version": selection.gate_version,
+        "policy_hash": selection.policy_hash.as_str(),
+        "status": selection.status.as_str(),
+        "selectable": selection.selectable,
+        "selected_formula_sha256": selected_formula_sha256,
+        "selected_pre_rank": selection.selected.as_ref().map(|selected| selected.pre_rank),
+        "selected_post_rank": selection.selected.as_ref().and_then(|selected| selected.post_rank),
+        "decision_count": selection.decisions.len(),
+        "rejection_counts": &selection.rejection_counts,
+        "window_scale": selection.window_scale,
+        "warnings": &selection.warnings,
+    });
+    write_json_atomic(&selection_summary_path, &summary)?;
+
+    Ok(vec![
+        selection_policy_path,
+        selection_manifest_path,
+        selection_summary_path,
+    ])
+}
+
 struct ForwardManifestContext<'a> {
     completed_at: &'a str,
     prepared_sha256: &'a str,
@@ -341,7 +429,7 @@ fn write_forward_manifest(
         rank_by: format!("{:?}", args.rank_by),
         frs_enabled: !args.no_frs,
         frs_scope: format!("{:?}", args.frs_scope),
-        selection_mode: format!("{:?}", args.selection_mode),
+        selection_mode: args.selection_mode.to_mode().as_str().to_string(),
         candidate_top_k: args.candidate_top_k,
         purge_cross_boundary_exits: !args.no_purge_cross_boundary_exits,
         embargo_bars: args.embargo_bars,

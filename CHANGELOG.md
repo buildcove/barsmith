@@ -42,6 +42,8 @@ The format is based on Keep a Changelog, and this project aims to follow Semanti
 - Hardened several non-hot-path runtime boundaries by returning contextual errors for writer/subset-saver thread failures and removing avoidable unwraps from storage, subset-cache decoding, and finite-float sorting helpers.
 - Added targeted `comb-depth5` and `target-generation` benchmark suites, depth-5 SIMD scan dispatch, fixed-depth scalar bitset coverage, small-mask support sorting, and target-generation parity tests for performance-sensitive refactors.
 - Added the strict `select validate`, `select lockbox`, and `select explain` workflow for protocol-bound formula selection, including institutional/exploratory presets, source search accounting, workflow statuses, docs, smoke tests, and a review-only `select-validate` benchmark suite.
+- Replaced default raw Total R selection degradation with normalized R-per-1k-bars and expectancy retention gates, added versioned selection policy/manifest/summary artifacts, and kept raw Total R retention as an explicit diagnostic-only opt-in gate.
+- Hardened selection auditability by hashing the full effective selection contract and validating non-null, strictly increasing timestamps before selection.
 - Made `runs/registry/**/*.json` Git-trackable by default while keeping full run artifacts ignored.
 - Removed remaining legacy CLI aliases such as `--min-sample-size`, `--report-metrics`, `--resume-offset`, and other compatibility spellings; supported docs and scripts now use canonical flags only.
 - Added stale CLI flag and registry schema checks to local validation and CI.

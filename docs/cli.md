@@ -111,6 +111,20 @@ Use this path when choosing across combinations; it records formula provenance,
 pre-window gates, post-window confirmation, overfit diagnostics, and stress
 diagnostics in the standard output folder.
 
+Selection defaults use normalized retention gates:
+
+- `--min-r-per-1k-bars-retention 0.50`
+- `--min-expectancy-retention 0.50`
+
+Use `--no-r-per-1k-bars-retention` or `--no-expectancy-retention` only for a
+diagnostic replay or a protocol-documented calibration run. The resulting
+selection policy records the disabled gate explicitly.
+
+Raw post/pre Total R retention is disabled by default because it is not
+comparable across unequal pre/post windows. Use
+`--min-raw-total-r-retention` only when a protocol explicitly calls for that
+diagnostic gate.
+
 ## Removed Legacy Flags
 
 The public CLI intentionally rejects removed aliases and unsupported modes such

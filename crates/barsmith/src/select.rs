@@ -9,9 +9,10 @@ use barsmith_core::storage::{ResultQuery, query_result_store};
 use barsmith_target_kit::TargetRegistry;
 
 use crate::cli::{
-    DEFAULT_CAPITAL_DOLLAR, DEFAULT_RISK_PCT_PER_TRADE, EvalFormulasArgs, LockboxStageValue,
-    PlotMetricValue, PlotXValue, ResearchStageValue, SelectCommand, SelectExplainArgs,
-    SelectLockboxArgs, SelectValidateArgs, SelectionModeValue, SelectionPresetValue,
+    DEFAULT_CAPITAL_DOLLAR, DEFAULT_RISK_PCT_PER_TRADE, EvalFormulasArgs, FrsScopeValue,
+    LockboxStageValue, PlotMetricValue, PlotXValue, ResearchStageValue, SelectCommand,
+    SelectExplainArgs, SelectLockboxArgs, SelectValidateArgs, SelectionModeValue,
+    SelectionPresetValue,
 };
 use crate::{eval_formulas, results, standard_output};
 
@@ -30,6 +31,11 @@ fn run_validate(args: SelectValidateArgs, registry: TargetRegistry) -> Result<()
         &results::normalize_target(&args.target),
         Some(&format!("{:?}", args.direction.to_direction()).to_ascii_lowercase()),
     )?;
+    if !args.no_frs && matches!(args.frs_scope, FrsScopeValue::All) {
+        return Err(anyhow!(
+            "select validate cannot use --frs-scope all because it would let post-window data influence strict selection; use the default pre scope or pass --no-frs"
+        ));
+    }
 
     let policy = ResolvedSelectionPolicy::for_validate(&args, protocol.candidate_top_k);
     let query = ResultQuery {
@@ -177,7 +183,10 @@ struct ResolvedSelectionPolicy {
     post_min_expectancy: f64,
     selection_max_drawdown_r: Option<f64>,
     min_pre_frs: f64,
-    max_return_degradation: f64,
+    min_r_per_1k_bars_retention: Option<f64>,
+    min_expectancy_retention: Option<f64>,
+    min_annualized_r_retention: Option<f64>,
+    min_raw_total_r_retention: Option<f64>,
     max_single_trade_contribution: Option<f64>,
     max_formula_depth: Option<usize>,
     min_density_per_1000_bars: Option<f64>,
@@ -199,7 +208,10 @@ impl ResolvedSelectionPolicy {
                 post_min_expectancy: 0.0,
                 selection_max_drawdown_r: None,
                 min_pre_frs: 0.0,
-                max_return_degradation: 0.25,
+                min_r_per_1k_bars_retention: Some(0.25),
+                min_expectancy_retention: Some(0.25),
+                min_annualized_r_retention: None,
+                min_raw_total_r_retention: None,
                 max_single_trade_contribution: None,
                 max_formula_depth: None,
                 min_density_per_1000_bars: None,
@@ -217,7 +229,10 @@ impl ResolvedSelectionPolicy {
                 post_min_expectancy: 0.0,
                 selection_max_drawdown_r: Some(25.0),
                 min_pre_frs: 0.0,
-                max_return_degradation: 0.25,
+                min_r_per_1k_bars_retention: Some(0.50),
+                min_expectancy_retention: Some(0.50),
+                min_annualized_r_retention: None,
+                min_raw_total_r_retention: None,
                 max_single_trade_contribution: Some(0.25),
                 max_formula_depth: Some(5),
                 min_density_per_1000_bars: Some(0.25),
@@ -235,7 +250,10 @@ impl ResolvedSelectionPolicy {
                 post_min_expectancy: 0.0,
                 selection_max_drawdown_r: None,
                 min_pre_frs: 0.0,
-                max_return_degradation: 0.25,
+                min_r_per_1k_bars_retention: Some(0.50),
+                min_expectancy_retention: Some(0.50),
+                min_annualized_r_retention: None,
+                min_raw_total_r_retention: None,
                 max_single_trade_contribution: None,
                 max_formula_depth: None,
                 min_density_per_1000_bars: None,
@@ -258,9 +276,24 @@ impl ResolvedSelectionPolicy {
                 .selection_max_drawdown_r
                 .or(base.selection_max_drawdown_r),
             min_pre_frs: args.min_pre_frs.unwrap_or(base.min_pre_frs),
-            max_return_degradation: args
-                .max_return_degradation
-                .unwrap_or(base.max_return_degradation),
+            min_r_per_1k_bars_retention: if args.no_r_per_1k_bars_retention {
+                None
+            } else {
+                args.min_r_per_1k_bars_retention
+                    .or(base.min_r_per_1k_bars_retention)
+            },
+            min_expectancy_retention: if args.no_expectancy_retention {
+                None
+            } else {
+                args.min_expectancy_retention
+                    .or(base.min_expectancy_retention)
+            },
+            min_annualized_r_retention: args
+                .min_annualized_r_retention
+                .or(base.min_annualized_r_retention),
+            min_raw_total_r_retention: args
+                .min_raw_total_r_retention
+                .or(base.min_raw_total_r_retention),
             max_single_trade_contribution: args
                 .max_single_trade_contribution
                 .or(base.max_single_trade_contribution),
@@ -328,7 +361,12 @@ fn eval_args_for_validate(
         post_min_expectancy: policy.post_min_expectancy,
         selection_max_drawdown_r: policy.selection_max_drawdown_r,
         min_pre_frs: policy.min_pre_frs,
-        max_return_degradation: policy.max_return_degradation,
+        min_r_per_1k_bars_retention: policy.min_r_per_1k_bars_retention.unwrap_or(0.0),
+        no_r_per_1k_bars_retention: policy.min_r_per_1k_bars_retention.is_none(),
+        min_expectancy_retention: policy.min_expectancy_retention.unwrap_or(0.0),
+        no_expectancy_retention: policy.min_expectancy_retention.is_none(),
+        min_annualized_r_retention: policy.min_annualized_r_retention,
+        min_raw_total_r_retention: policy.min_raw_total_r_retention,
         max_single_trade_contribution: policy.max_single_trade_contribution,
         max_formula_depth: policy.max_formula_depth,
         min_density_per_1000_bars: policy.min_density_per_1000_bars,
@@ -432,7 +470,12 @@ fn eval_args_for_lockbox(args: &SelectLockboxArgs) -> EvalFormulasArgs {
         post_min_expectancy: 0.0,
         selection_max_drawdown_r: None,
         min_pre_frs: 0.0,
-        max_return_degradation: 0.25,
+        min_r_per_1k_bars_retention: 0.50,
+        no_r_per_1k_bars_retention: false,
+        min_expectancy_retention: 0.50,
+        no_expectancy_retention: false,
+        min_annualized_r_retention: None,
+        min_raw_total_r_retention: None,
         max_single_trade_contribution: None,
         max_formula_depth: None,
         min_density_per_1000_bars: None,
@@ -509,6 +552,27 @@ fn print_validate_plan(
     println!("Protocol dataset: {}", protocol.dataset_id);
     println!("Policy preset: {}", policy.preset.to_preset().as_str());
     println!("Candidate cap: {}", policy.candidate_top_k);
+    println!(
+        "Min R/1k-bars retention: {}",
+        policy
+            .min_r_per_1k_bars_retention
+            .map(|value| format!("{value:.4}"))
+            .unwrap_or_else(|| "disabled".to_string())
+    );
+    println!(
+        "Min expectancy retention: {}",
+        policy
+            .min_expectancy_retention
+            .map(|value| format!("{value:.4}"))
+            .unwrap_or_else(|| "disabled".to_string())
+    );
+    println!(
+        "Min raw Total R retention: {}",
+        policy
+            .min_raw_total_r_retention
+            .map(|value| format!("{value:.4}"))
+            .unwrap_or_else(|| "disabled".to_string())
+    );
     println!(
         "Source rank metric: {}",
         results::rank_by_label(query.rank_by)

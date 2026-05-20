@@ -41,14 +41,31 @@ Selection gates are explicit CLI inputs:
 - `--post-min-expectancy`
 - `--max-drawdown-r`
 - `--min-pre-frs`
-- `--max-return-degradation`
+- `--min-r-per-1k-bars-retention`
+- `--no-r-per-1k-bars-retention`
+- `--min-expectancy-retention`
+- `--no-expectancy-retention`
+- `--min-annualized-r-retention`
+- `--min-raw-total-r-retention`
 - `--max-single-trade-contribution`
 - `--embargo-bars`
 - `--no-purge-cross-boundary-exits`
 
-Recommended defaults are intentionally conservative: 1,000 pre candidates, at least 100 pre trades, at least 30 post trades, a warning below 50 post trades, positive pre/post Total R, positive pre/post expectancy, FRS enabled, and cross-boundary trade purging enabled.
+Recommended defaults are intentionally conservative: 1,000 pre candidates, at
+least 100 pre trades, at least 30 post trades, a warning below 50 post trades,
+positive pre/post Total R, positive pre/post expectancy, FRS enabled, normalized
+return retention enabled, expectancy retention enabled, and cross-boundary trade
+purging enabled.
+
+Raw Total R retention is not a default gate. A post window that is one tenth the
+size of the pre window should not need to produce 25% of the pre Total R just to
+pass validation. Barsmith writes raw post/pre Total R as a diagnostic, while the
+default pass/fail gates use R per 1k bars and expectancy retention.
 
 If `--no-frs` is set, the `--min-pre-frs` gate is ignored.
+Use the normalized-retention disable flags only for diagnostic replay or
+protocol-documented gate calibration; production validation should leave those
+gates on unless the review notes explain the replacement control.
 
 ## Boundary controls
 
@@ -156,6 +173,11 @@ The default stress grid checks baseline, 1.5x costs, 2x costs, one/two ticks wor
 When `eval-formulas` writes a standard run folder, selection artifacts are written by default:
 
 - `selection_report.json`: full structured decision report.
+- `selection_policy.json`: effective policy, gate version, mode, preset, and
+  policy hash. The hash covers the full effective selection contract, so mode or
+  gate-version changes produce a different audit fingerprint.
+- `selection_manifest.json`: source identity, dataset, cutoff, mode, status, and policy hash.
+- `selection_summary.json`: selected/no-selection status, rejection counts, and window scale.
 - `selection_decisions.csv`: one row per candidate with gate results and rejection reasons.
 - `selected_formulas.txt`: ranked-formula file containing only the selected formula, or a no-selection note.
 - `protocol_validation.json`: strict protocol decision details when strict mode is enabled.

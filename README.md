@@ -153,7 +153,10 @@ cargo run --release -p barsmith-example -- eval-formulas \
 ```
 
 Use `select validate` for the strict pre-ranked, post-confirmed selection
-workflow described in `docs/selection.md`.
+workflow described in `docs/selection.md`. Selection uses normalized retention
+gates by default, so a shorter post window is judged by R per 1k bars and
+expectancy retention rather than raw Total R. Diagnostic replays can disable
+those gates explicitly, and the effective policy is persisted with the run.
 
 ## Architecture
 

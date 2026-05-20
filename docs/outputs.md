@@ -24,6 +24,9 @@ provides a queryable catalog over those batches.
 formula_results.csv
 formula_results.json
 selection_report.json
+selection_policy.json
+selection_manifest.json
+selection_summary.json
 selection_decisions.csv
 frs_summary.csv
 frs_windows.csv
@@ -35,6 +38,17 @@ plots/
 
 The exact files depend on enabled flags, but command metadata, manifest,
 checksums, summary, and log files are always written.
+
+Selection artifacts are versioned. `selection_report.json` contains the full
+decision surface, `selection_policy.json` records the effective gates and policy
+hash, `selection_manifest.json` binds the run identity and source artifacts, and
+`selection_summary.json` gives a script-friendly selected/no-selection status
+with rejection counts. The policy hash covers the effective selection contract:
+schema version, gate version, mode, preset, and resolved policy values.
+
+Disabled optional gates are stored as `null` in the policy JSON, not inferred
+from missing columns or terminal output. This makes diagnostic replays auditable
+when a normalized retention gate is intentionally turned off.
 
 ## Querying
 

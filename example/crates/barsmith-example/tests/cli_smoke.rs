@@ -822,6 +822,53 @@ fn cli_select_validate_exports_and_runs_strict_workflow() {
     )
     .expect("registry");
     assert!(registry.contains("\"workflow_status\""));
+
+    let mut all_frs_cmd = barsmith_cmd();
+    let all_frs = all_frs_cmd
+        .args([
+            "select",
+            "validate",
+            "--source-output-dir",
+            source_output.to_str().expect("source"),
+            "--prepared",
+            prepared.to_str().expect("prepared"),
+            "--target",
+            "atr_tp_atr_stop",
+            "--direction",
+            "long",
+            "--cutoff",
+            "2024-02-29",
+            "--research-protocol",
+            protocol.to_str().expect("protocol"),
+            "--preset",
+            "exploratory",
+            "--candidate-top-k",
+            "3",
+            "--min-samples",
+            "1",
+            "--frs-scope",
+            "all",
+            "--runs-root",
+            runs_root.to_str().expect("runs root"),
+            "--registry-dir",
+            registry_dir.to_str().expect("registry"),
+            "--dataset-id",
+            "select source",
+            "--run-id",
+            "select validation all frs",
+        ])
+        .current_dir(workspace_root())
+        .output()
+        .expect("failed to spawn all-frs select validate");
+    assert!(
+        !all_frs.status.success(),
+        "select validate should reject all-data FRS in strict validation"
+    );
+    let stderr = String::from_utf8_lossy(&all_frs.stderr);
+    assert!(
+        stderr.contains("cannot use --frs-scope all"),
+        "unexpected stderr: {stderr}"
+    );
 }
 
 #[test]

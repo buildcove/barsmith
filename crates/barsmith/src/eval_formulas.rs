@@ -288,7 +288,12 @@ fn build_request_with_registry(
             post_min_expectancy: args.post_min_expectancy,
             max_drawdown_r: args.selection_max_drawdown_r,
             min_pre_frs: (!args.no_frs).then_some(args.min_pre_frs),
-            max_return_degradation: Some(args.max_return_degradation),
+            min_r_per_1k_bars_retention: (!args.no_r_per_1k_bars_retention)
+                .then_some(args.min_r_per_1k_bars_retention),
+            min_expectancy_retention: (!args.no_expectancy_retention)
+                .then_some(args.min_expectancy_retention),
+            min_annualized_r_retention: args.min_annualized_r_retention,
+            min_raw_total_r_retention: args.min_raw_total_r_retention,
             max_single_trade_contribution: args.max_single_trade_contribution,
             max_formula_depth: args.max_formula_depth,
             min_density_per_1000_bars: args.min_density_per_1000_bars,
@@ -700,14 +705,19 @@ fn print_selection_report(selection: Option<&SelectionReport>) {
         return;
     };
     println!();
-    println!("=== Selection ({:?}) ===", selection.mode);
+    println!(
+        "=== Selection ({}, {}, gate {}) ===",
+        selection.mode.as_str(),
+        selection.status.as_str(),
+        selection.gate_version
+    );
     if let Some(selected) = &selection.selected {
         println!(
             "Selected pre-rank {} formula: {}",
             selected.pre_rank, selected.formula
         );
         println!(
-            "  Post rank: {} | Pre Total R: {} | Post Total R: {} | Status: {:?}",
+            "  Post rank: {} | Pre Total R: {} | Post Total R: {} | R/1k retention: {} | Expectancy retention: {} | Status: {}",
             selected
                 .post_rank
                 .map(|rank| rank.to_string())
@@ -717,7 +727,15 @@ fn print_selection_report(selection: Option<&SelectionReport>) {
                 .post_total_r
                 .map(f2)
                 .unwrap_or_else(|| "n/a".to_string()),
-            selected.status
+            selected
+                .post_to_pre_r_per_1k_bars_ratio
+                .map(f2)
+                .unwrap_or_else(|| "n/a".to_string()),
+            selected
+                .post_to_pre_expectancy_ratio
+                .map(f2)
+                .unwrap_or_else(|| "n/a".to_string()),
+            selected.status.as_str()
         );
     } else {
         println!("No formula passed the configured selection gates.");
@@ -905,22 +923,34 @@ struct SelectionDecisionCsvRow<'a> {
     warnings: String,
     pre_trades: usize,
     post_trades: Option<usize>,
+    pre_rows: usize,
+    post_rows: Option<usize>,
+    pre_calendar_days: Option<f64>,
+    post_calendar_days: Option<f64>,
     pre_total_r: f64,
     post_total_r: Option<f64>,
+    pre_r_per_1k_bars: Option<f64>,
+    post_r_per_1k_bars: Option<f64>,
+    post_to_pre_r_per_1k_bars_ratio: Option<f64>,
     pre_expectancy: f64,
     post_expectancy: Option<f64>,
+    post_to_pre_expectancy_ratio: Option<f64>,
+    pre_annualized_r: Option<f64>,
+    post_annualized_r: Option<f64>,
+    post_to_pre_annualized_r_ratio: Option<f64>,
     pre_max_drawdown_r: f64,
     post_max_drawdown_r: Option<f64>,
     pre_calmar_equity: f64,
     post_calmar_equity: Option<f64>,
     pre_frs: Option<f64>,
     post_frs: Option<f64>,
-    post_to_pre_total_r_ratio: Option<f64>,
+    post_to_pre_raw_total_r_ratio: Option<f64>,
     pre_largest_win_share: Option<f64>,
     post_largest_win_share: Option<f64>,
     formula_depth: usize,
     pre_density_per_1000_bars: f64,
     post_density_per_1000_bars: Option<f64>,
+    post_to_pre_trade_density_ratio: Option<f64>,
     complexity_penalty: f64,
 }
 
@@ -947,27 +977,39 @@ fn selection_decision_csv_row(decision: &SelectionDecision) -> SelectionDecision
         source_rank: decision.source_rank,
         pre_rank: decision.pre_rank,
         post_rank: decision.post_rank,
-        status: format!("{:?}", decision.status),
+        status: decision.status.as_str().to_string(),
         reasons,
         warnings,
         pre_trades: decision.pre_trades,
         post_trades: decision.post_trades,
+        pre_rows: decision.pre_rows,
+        post_rows: decision.post_rows,
+        pre_calendar_days: decision.pre_calendar_days,
+        post_calendar_days: decision.post_calendar_days,
         pre_total_r: decision.pre_total_r,
         post_total_r: decision.post_total_r,
+        pre_r_per_1k_bars: decision.pre_r_per_1k_bars,
+        post_r_per_1k_bars: decision.post_r_per_1k_bars,
+        post_to_pre_r_per_1k_bars_ratio: decision.post_to_pre_r_per_1k_bars_ratio,
         pre_expectancy: decision.pre_expectancy,
         post_expectancy: decision.post_expectancy,
+        post_to_pre_expectancy_ratio: decision.post_to_pre_expectancy_ratio,
+        pre_annualized_r: decision.pre_annualized_r,
+        post_annualized_r: decision.post_annualized_r,
+        post_to_pre_annualized_r_ratio: decision.post_to_pre_annualized_r_ratio,
         pre_max_drawdown_r: decision.pre_max_drawdown_r,
         post_max_drawdown_r: decision.post_max_drawdown_r,
         pre_calmar_equity: decision.pre_calmar_equity,
         post_calmar_equity: decision.post_calmar_equity,
         pre_frs: decision.pre_frs,
         post_frs: decision.post_frs,
-        post_to_pre_total_r_ratio: decision.post_to_pre_total_r_ratio,
+        post_to_pre_raw_total_r_ratio: decision.post_to_pre_raw_total_r_ratio,
         pre_largest_win_share: decision.pre_largest_win_share,
         post_largest_win_share: decision.post_largest_win_share,
         formula_depth: decision.formula_depth,
         pre_density_per_1000_bars: decision.pre_density_per_1000_bars,
         post_density_per_1000_bars: decision.post_density_per_1000_bars,
+        post_to_pre_trade_density_ratio: decision.post_to_pre_trade_density_ratio,
         complexity_penalty: decision.complexity_penalty,
     }
 }

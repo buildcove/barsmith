@@ -21,7 +21,15 @@ pub(super) fn write_forward_selection_markdown(
 
     let mut body = String::new();
     body.push_str("# Barsmith Selection Report\n\n");
-    body.push_str(&format!("- Mode: `{:?}`\n", selection.mode));
+    body.push_str(&format!("- Status: `{}`\n", selection.status.as_str()));
+    body.push_str(&format!("- Selectable: `{}`\n", selection.selectable));
+    body.push_str(&format!(
+        "- Selection schema: `{}`\n",
+        selection.schema_version
+    ));
+    body.push_str(&format!("- Gate version: `{}`\n", selection.gate_version));
+    body.push_str(&format!("- Policy SHA-256: `{}`\n", selection.policy_hash));
+    body.push_str(&format!("- Mode: `{}`\n", selection.mode.as_str()));
     if let Some(preset) = selection.preset {
         body.push_str(&format!("- Preset: `{}`\n", preset.as_str()));
     }
@@ -48,6 +56,34 @@ pub(super) fn write_forward_selection_markdown(
     body.push_str(&format!(
         "- Embargo bars: `{}`\n\n",
         selection.policy.embargo_bars
+    ));
+    body.push_str(&format!(
+        "- Min R/1k-bars retention: `{}`\n",
+        optional_metric(selection.policy.min_r_per_1k_bars_retention)
+    ));
+    body.push_str(&format!(
+        "- Min expectancy retention: `{}`\n",
+        optional_metric(selection.policy.min_expectancy_retention)
+    ));
+    body.push_str(&format!(
+        "- Min annualized-R retention: `{}`\n",
+        optional_metric(selection.policy.min_annualized_r_retention)
+    ));
+    body.push_str(&format!(
+        "- Min raw Total R retention: `{}`\n",
+        optional_metric(selection.policy.min_raw_total_r_retention)
+    ));
+    body.push_str(&format!(
+        "- Pre rows: `{}` | Post rows: `{}` | Post/pre row ratio: `{}`\n",
+        selection.window_scale.pre_rows,
+        selection.window_scale.post_rows,
+        optional_metric(selection.window_scale.post_to_pre_row_ratio)
+    ));
+    body.push_str(&format!(
+        "- Pre calendar days: `{}` | Post calendar days: `{}` | Post/pre day ratio: `{}`\n\n",
+        optional_metric(selection.window_scale.pre_calendar_days),
+        optional_metric(selection.window_scale.post_calendar_days),
+        optional_metric(selection.window_scale.post_to_pre_calendar_day_ratio)
     ));
 
     body.push_str("## Decision\n\n");
@@ -81,12 +117,40 @@ pub(super) fn write_forward_selection_markdown(
                 .map(|value| format!("{value:.4}"))
                 .unwrap_or_else(|| "n/a".to_string())
         ));
+        body.push_str(&format!(
+            "- Pre R/1k bars: `{}`\n",
+            optional_metric(selected.pre_r_per_1k_bars)
+        ));
+        body.push_str(&format!(
+            "- Post R/1k bars: `{}`\n",
+            optional_metric(selected.post_r_per_1k_bars)
+        ));
+        body.push_str(&format!(
+            "- R/1k-bars retention: `{}`\n",
+            optional_metric(selected.post_to_pre_r_per_1k_bars_ratio)
+        ));
+        body.push_str(&format!(
+            "- Expectancy retention: `{}`\n",
+            optional_metric(selected.post_to_pre_expectancy_ratio)
+        ));
+        body.push_str(&format!(
+            "- Raw Total R retention: `{}`\n",
+            optional_metric(selected.post_to_pre_raw_total_r_ratio)
+        ));
         body.push('\n');
         body.push_str("```text\n");
         body.push_str(&selected.formula);
         body.push_str("\n```\n");
     } else {
         body.push_str("No formula passed the configured selection gates.\n");
+        if !selection.rejection_counts.is_empty() {
+            body.push_str("\n### Rejection Counts\n\n");
+            let mut counts = selection.rejection_counts.iter().collect::<Vec<_>>();
+            counts.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
+            for (reason, count) in counts {
+                body.push_str(&format!("- `{reason}`: `{count}`\n"));
+            }
+        }
     }
 
     if let Some(diagnostic) = &selection.diagnostic_top_post {
@@ -113,8 +177,8 @@ pub(super) fn write_forward_selection_markdown(
     }
 
     body.push_str("\n## Candidate Decisions\n\n");
-    body.push_str("| Pre Rank | Post Rank | Status | Reasons | Formula SHA-256 |\n");
-    body.push_str("| ---: | ---: | --- | --- | --- |\n");
+    body.push_str("| Pre Rank | Post Rank | Status | R/1k Retention | Expectancy Retention | Raw R Retention | Reasons | Formula SHA-256 |\n");
+    body.push_str("| ---: | ---: | --- | ---: | ---: | ---: | --- | --- |\n");
     for decision in &selection.decisions {
         let post_rank = decision
             .post_rank
@@ -131,10 +195,13 @@ pub(super) fn write_forward_selection_markdown(
                 .join(", ")
         };
         body.push_str(&format!(
-            "| {} | {} | `{:?}` | {} | `{}` |\n",
+            "| {} | {} | `{}` | {} | {} | {} | {} | `{}` |\n",
             decision.pre_rank,
             post_rank,
-            decision.status,
+            decision.status.as_str(),
+            optional_metric(decision.post_to_pre_r_per_1k_bars_ratio),
+            optional_metric(decision.post_to_pre_expectancy_ratio),
+            optional_metric(decision.post_to_pre_raw_total_r_ratio),
             reasons,
             sha256_text(&decision.formula)
         ));
@@ -398,7 +465,11 @@ fn push_selection_summary(summary: &mut String, report: &FormulaEvaluationReport
         summary.push_str("Selection mode was disabled.\n");
         return;
     };
-    summary.push_str(&format!("- Mode: `{:?}`\n", selection.mode));
+    summary.push_str(&format!("- Status: `{}`\n", selection.status.as_str()));
+    summary.push_str(&format!("- Selectable: `{}`\n", selection.selectable));
+    summary.push_str(&format!("- Gate version: `{}`\n", selection.gate_version));
+    summary.push_str(&format!("- Policy SHA-256: `{}`\n", selection.policy_hash));
+    summary.push_str(&format!("- Mode: `{}`\n", selection.mode.as_str()));
     if let Some(preset) = selection.preset {
         summary.push_str(&format!("- Preset: `{}`\n", preset.as_str()));
     }
@@ -413,6 +484,22 @@ fn push_selection_summary(summary: &mut String, report: &FormulaEvaluationReport
     summary.push_str(&format!(
         "- Embargo bars: `{}`\n",
         selection.policy.embargo_bars
+    ));
+    summary.push_str(&format!(
+        "- Post/pre row ratio: `{}`\n",
+        optional_metric(selection.window_scale.post_to_pre_row_ratio)
+    ));
+    summary.push_str(&format!(
+        "- Min R/1k-bars retention: `{}`\n",
+        optional_metric(selection.policy.min_r_per_1k_bars_retention)
+    ));
+    summary.push_str(&format!(
+        "- Min expectancy retention: `{}`\n",
+        optional_metric(selection.policy.min_expectancy_retention)
+    ));
+    summary.push_str(&format!(
+        "- Min raw Total R retention: `{}`\n",
+        optional_metric(selection.policy.min_raw_total_r_retention)
     ));
     if let Some(selected) = &selection.selected {
         summary.push_str(&format!(
@@ -435,8 +522,23 @@ fn push_selection_summary(summary: &mut String, report: &FormulaEvaluationReport
                 .map(|value| format!("{value:.4}"))
                 .unwrap_or_else(|| "n/a".to_string())
         ));
+        summary.push_str(&format!(
+            "- R/1k-bars retention: `{}`\n",
+            optional_metric(selected.post_to_pre_r_per_1k_bars_ratio)
+        ));
+        summary.push_str(&format!(
+            "- Expectancy retention: `{}`\n",
+            optional_metric(selected.post_to_pre_expectancy_ratio)
+        ));
     } else {
         summary.push_str("No formula passed the configured selection gates.\n");
+        if !selection.rejection_counts.is_empty() {
+            let mut counts = selection.rejection_counts.iter().collect::<Vec<_>>();
+            counts.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
+            for (reason, count) in counts.into_iter().take(5) {
+                summary.push_str(&format!("- Rejection `{reason}`: `{count}`\n"));
+            }
+        }
     }
     if let Some(diagnostic) = &selection.diagnostic_top_post {
         summary.push_str(&format!(

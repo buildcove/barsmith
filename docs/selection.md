@@ -90,9 +90,29 @@ Institutional defaults are intentionally conservative:
 - post trade floor 50 and warning below 100,
 - positive pre/post Total R and expectancy,
 - max selected drawdown 25R,
-- max return degradation 0.25,
+- minimum post/pre R-per-1k-bars retention 0.50,
+- minimum post/pre expectancy retention 0.50,
+- raw post/pre Total R retention disabled by default,
 - concentration, depth, and density guards enabled,
 - overfit and stress diagnostics enabled.
+
+Barsmith does not use raw post/pre Total R as a default pass/fail gate. Pre and
+post windows are usually different sizes, so raw Total R can reject a stable
+formula only because the post window is shorter. The default retention gates
+compare normalized edge quality:
+
+- `post_r_per_1k_bars / pre_r_per_1k_bars`
+- `post_expectancy / pre_expectancy`
+
+Raw Total R retention is still reported for diagnostics and can be enabled
+explicitly with `--min-raw-total-r-retention`, but that should be rare and
+called out in review notes.
+
+The normalized gates are intentionally on by default. Disable them only for a
+diagnostic replay or a protocol-documented calibration run:
+
+- `--no-r-per-1k-bars-retention`
+- `--no-expectancy-retention`
 
 Use `--preset exploratory` when you need a less restrictive development pass.
 Use `--preset custom` only when the protocol or review notes explain why the
@@ -105,6 +125,13 @@ Validation writes the usual forward-test folder plus selection-specific files:
 - `candidate_formulas.txt`
 - `formula_export_manifest.json`
 - `selection_report.json`
+- `selection_policy.json`
+  - Includes the selection schema, gate version, mode, preset, effective policy,
+    and policy SHA-256. The hash covers the effective selection contract, not
+    only the numeric threshold values, so changing the mode or gate version
+    changes the audit fingerprint.
+- `selection_manifest.json`
+- `selection_summary.json`
 - `selection_decisions.csv`
 - `selected_formulas.txt`
 - `protocol_validation.json`
@@ -147,3 +174,14 @@ Do not choose the diagnostic top-post formula in holdout mode. It exists to
 show what post-window optimization would have picked; it is not the selected
 strategy unless you deliberately run a diagnostic workflow and reserve a later
 lockbox.
+
+## Re-selecting Existing Comb Runs
+
+If only the selection policy changes, do not re-run `comb`. Re-run
+`select validate` against the existing discovery output directory with a new
+validation `--run-id`. The old selection artifacts remain historical
+`v1`/raw-gate evidence, while the new run writes `v2`/`normalized_v1`
+selection artifacts.
+
+Use a new run id when changing gates so the previous validation evidence remains
+auditable.

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
-use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, Utc};
 use polars::prelude::*;
 use serde::Serialize;
 
@@ -237,6 +237,7 @@ pub fn run_formula_evaluation(request: &FormulaEvalRequest) -> Result<FormulaEva
 
     let full_data = ColumnarData::load(&request.prepared_path)?;
     validate_required_columns(&full_data, request)?;
+    validate_timestamp_order(&full_data)?;
 
     let rr_column = request
         .rr_column
@@ -338,6 +339,7 @@ pub fn run_formula_evaluation(request: &FormulaEvalRequest) -> Result<FormulaEva
     let mut post = evaluate_window(&full_data, request, &post_window)?;
     attach_frs(&mut post.results, &frs_post);
     sort_results(&mut post.results, request.rank_by, Some(&previous_ranks));
+    validate_selection_windows(&pre, &post, request)?;
     let selection = build_selection_report_with_preset(
         request.selection_mode,
         request.selection_preset,
@@ -400,16 +402,19 @@ fn compute_overfit_report(
         .effective_trials_source
         .clone()
         .unwrap_or_else(|| "evaluated_formula_count".to_string());
-    let selected_formula = selection
-        .and_then(|selection| selection.selected.as_ref())
-        .map(|selected| selected.formula.clone())
-        .or_else(|| pre.results.first().map(|result| result.formula.clone()));
+    let selected_formula = diagnostic_formula(selection, request).map(|(formula, _)| formula);
 
     if candidate_count < 2 {
         warnings.push("PBO requires at least two candidate formulas".to_string());
     }
     if let Some(warning) = &options.effective_trials_warning {
         warnings.push(warning.clone());
+    }
+    if selected_formula.is_none() {
+        warnings.push(
+            "no selected formula was available; selected-formula overfit diagnostics are unavailable"
+                .to_string(),
+        );
     }
 
     let block_windows = chronological_blocks(full_data, options.cscv_blocks)?;
@@ -589,15 +594,17 @@ fn compute_overfit_report(
 fn compute_stress_report(
     full_data: &ColumnarData,
     request: &FormulaEvalRequest,
-    pre: &FormulaWindowReport,
+    _pre: &FormulaWindowReport,
     selection: Option<&SelectionReport>,
     options: &StressOptions,
 ) -> Result<StressReport> {
     let mut warnings = Vec::new();
-    let selected_formula = selection
-        .and_then(|selection| selection.selected.as_ref())
-        .map(|selected| selected.formula.clone())
-        .or_else(|| pre.results.first().map(|result| result.formula.clone()));
+    let selected_formula = diagnostic_formula(selection, request).map(|(formula, source)| {
+        if source != "selected" {
+            warnings.push(format!("stress diagnostics use the {source} formula"));
+        }
+        formula
+    });
     let Some(selected_formula) = selected_formula else {
         return Ok(StressReport {
             schema_version: 1,
@@ -605,9 +612,7 @@ fn compute_stress_report(
             selected_formula: None,
             selected_formula_sha256: None,
             scenarios: Vec::new(),
-            warnings: vec![
-                "no selected or top pre formula was available for stress testing".to_string(),
-            ],
+            warnings: vec!["no selected formula was available for stress testing".to_string()],
         });
     };
     let selected_ranked = request
@@ -702,6 +707,19 @@ fn compute_stress_report(
         scenarios,
         warnings,
     })
+}
+
+fn diagnostic_formula(
+    selection: Option<&SelectionReport>,
+    request: &FormulaEvalRequest,
+) -> Option<(String, &'static str)> {
+    if let Some(selected) = selection.and_then(|selection| selection.selected.as_ref()) {
+        return Some((selected.formula.clone(), "selected"));
+    }
+    if request.stage.is_lockbox_like() && request.formulas.len() == 1 {
+        return Some((request.formulas[0].expression.clone(), "frozen lockbox"));
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -1245,7 +1263,7 @@ fn validate_required_columns(data: &ColumnarData, request: &FormulaEvalRequest) 
         let exit_column = format!("{}_exit_i", request.target);
         if !data.has_column(&exit_column) {
             return Err(anyhow!(
-                "--stacking-mode no-stacking requires missing column '{exit_column}'"
+                "--stacking-mode no-stacking requires column '{exit_column}'"
             ));
         }
     }
@@ -1261,6 +1279,52 @@ fn validate_required_columns(data: &ColumnarData, request: &FormulaEvalRequest) 
         }
     }
 
+    Ok(())
+}
+
+fn validate_timestamp_order(data: &ColumnarData) -> Result<()> {
+    let timestamps = timestamp_order_keys(data)?;
+    for pair in timestamps.windows(2) {
+        let previous = &pair[0];
+        let current = &pair[1];
+        let order = compare_timestamp_keys(previous, current);
+        if order == std::cmp::Ordering::Equal {
+            return Err(anyhow!(
+                "prepared CSV contains duplicate timestamp '{}'",
+                current.raw
+            ));
+        }
+        if order == std::cmp::Ordering::Less {
+            return Err(anyhow!(
+                "prepared CSV timestamps must be strictly increasing; '{}' appears after '{}'",
+                current.raw,
+                previous.raw
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_selection_windows(
+    pre: &FormulaWindowReport,
+    post: &FormulaWindowReport,
+    request: &FormulaEvalRequest,
+) -> Result<()> {
+    if !request.selection_mode.is_enabled() {
+        return Ok(());
+    }
+    if pre.rows == 0 {
+        return Err(anyhow!(
+            "selection requires a non-empty pre window; cutoff {} produced zero pre rows",
+            request.cutoff
+        ));
+    }
+    if post.rows == 0 {
+        return Err(anyhow!(
+            "selection requires a non-empty post window; cutoff {} produced zero post rows",
+            request.cutoff
+        ));
+    }
     Ok(())
 }
 
@@ -1460,6 +1524,68 @@ fn timestamp_strings(data: &ColumnarData) -> Result<Vec<String>> {
         .collect())
 }
 
+#[derive(Debug)]
+struct TimestampOrderKey {
+    raw: String,
+    parsed_nanos: Option<i128>,
+}
+
+fn timestamp_order_keys(data: &ColumnarData) -> Result<Vec<TimestampOrderKey>> {
+    let frame = data.data_frame();
+    let series = frame
+        .column("timestamp")
+        .context("missing timestamp column for timestamp-order validation")?;
+
+    match series.dtype() {
+        DataType::Datetime(unit, _) => {
+            let ca = series.datetime()?;
+            ca.physical()
+                .iter()
+                .enumerate()
+                .map(|(idx, value)| {
+                    let raw = value.ok_or_else(|| {
+                        anyhow!("prepared CSV contains null timestamp at row {idx}")
+                    })?;
+                    Ok(TimestampOrderKey {
+                        raw: raw.to_string(),
+                        parsed_nanos: Some(datetime_physical_to_nanos(raw, *unit)),
+                    })
+                })
+                .collect()
+        }
+        _ => series
+            .as_materialized_series()
+            .iter()
+            .enumerate()
+            .map(|(idx, value)| {
+                use polars::prelude::AnyValue;
+                let raw = match value {
+                    AnyValue::String(raw) => raw.to_string(),
+                    AnyValue::StringOwned(raw) => raw.to_string(),
+                    AnyValue::Null => {
+                        return Err(anyhow!("prepared CSV contains null timestamp at row {idx}"));
+                    }
+                    other => other.to_string(),
+                };
+                Ok(TimestampOrderKey {
+                    parsed_nanos: parse_timestamp_nanos(&raw),
+                    raw,
+                })
+            })
+            .collect(),
+    }
+}
+
+fn compare_timestamp_keys(
+    previous: &TimestampOrderKey,
+    current: &TimestampOrderKey,
+) -> std::cmp::Ordering {
+    match (previous.parsed_nanos, current.parsed_nanos) {
+        (Some(previous), Some(current)) => current.cmp(&previous),
+        _ => current.raw.cmp(&previous.raw),
+    }
+}
+
 fn timestamp_dates(data: &ColumnarData) -> Result<Vec<Option<NaiveDate>>> {
     let frame = data.data_frame();
     let series = frame
@@ -1495,6 +1621,14 @@ fn timestamp_dates(data: &ColumnarData) -> Result<Vec<Option<NaiveDate>>> {
     }
 }
 
+fn datetime_physical_to_nanos(raw: i64, unit: TimeUnit) -> i128 {
+    match unit {
+        TimeUnit::Nanoseconds => raw as i128,
+        TimeUnit::Microseconds => raw as i128 * 1_000,
+        TimeUnit::Milliseconds => raw as i128 * 1_000_000,
+    }
+}
+
 fn datetime_physical_to_date(raw: i64, unit: TimeUnit) -> Option<NaiveDate> {
     let (secs, nsecs) = match unit {
         TimeUnit::Nanoseconds => (raw / 1_000_000_000, (raw % 1_000_000_000) as u32),
@@ -1502,6 +1636,38 @@ fn datetime_physical_to_date(raw: i64, unit: TimeUnit) -> Option<NaiveDate> {
         TimeUnit::Milliseconds => (raw / 1_000, (raw % 1_000) as u32 * 1_000_000),
     };
     DateTime::<Utc>::from_timestamp(secs, nsecs).map(|dt| dt.date_naive())
+}
+
+fn parse_timestamp_nanos(raw: &str) -> Option<i128> {
+    DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .and_then(|dt| dt.to_utc().timestamp_nanos_opt().map(i128::from))
+        .or_else(|| parse_naive_datetime_nanos(raw))
+        .or_else(|| {
+            NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)?
+                .and_utc()
+                .timestamp_nanos_opt()
+                .map(i128::from)
+        })
+}
+
+fn parse_naive_datetime_nanos(raw: &str) -> Option<i128> {
+    const FORMATS: &[&str] = &[
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+    ];
+
+    FORMATS.iter().find_map(|format| {
+        NaiveDateTime::parse_from_str(raw, format)
+            .ok()?
+            .and_utc()
+            .timestamp_nanos_opt()
+            .map(i128::from)
+    })
 }
 
 fn parse_date_string(raw: &str) -> Option<NaiveDate> {

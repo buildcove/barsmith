@@ -171,8 +171,37 @@ pub struct SelectValidateArgs {
     #[arg(long = "min-pre-frs")]
     pub min_pre_frs: Option<f64>,
 
-    #[arg(long = "max-return-degradation")]
-    pub max_return_degradation: Option<f64>,
+    /// Minimum post/pre R-per-1k-bars retention required by selection.
+    #[arg(long = "min-r-per-1k-bars-retention")]
+    pub min_r_per_1k_bars_retention: Option<f64>,
+
+    /// Disable the R-per-1k-bars retention gate.
+    #[arg(
+        long = "no-r-per-1k-bars-retention",
+        default_value_t = false,
+        conflicts_with = "min_r_per_1k_bars_retention"
+    )]
+    pub no_r_per_1k_bars_retention: bool,
+
+    /// Minimum post/pre expectancy retention required by selection.
+    #[arg(long = "min-expectancy-retention")]
+    pub min_expectancy_retention: Option<f64>,
+
+    /// Disable the expectancy retention gate.
+    #[arg(
+        long = "no-expectancy-retention",
+        default_value_t = false,
+        conflicts_with = "min_expectancy_retention"
+    )]
+    pub no_expectancy_retention: bool,
+
+    /// Optional post/pre annualized-R retention gate.
+    #[arg(long = "min-annualized-r-retention")]
+    pub min_annualized_r_retention: Option<f64>,
+
+    /// Optional raw post/pre Total R retention gate. Prefer normalized gates.
+    #[arg(long = "min-raw-total-r-retention")]
+    pub min_raw_total_r_retention: Option<f64>,
 
     #[arg(long = "max-single-trade-contribution")]
     pub max_single_trade_contribution: Option<f64>,
@@ -202,7 +231,7 @@ pub struct SelectValidateArgs {
         long = "frs-scope",
         alias = "frs-period",
         value_enum,
-        default_value = "all"
+        default_value = "pre"
     )]
     pub frs_scope: FrsScopeValue,
 
@@ -698,8 +727,37 @@ pub struct EvalFormulasArgs {
     #[arg(long = "min-pre-frs", default_value_t = 0.0)]
     pub min_pre_frs: f64,
 
-    #[arg(long = "max-return-degradation", default_value_t = 0.25)]
-    pub max_return_degradation: f64,
+    /// Minimum post/pre R-per-1k-bars retention required by selection.
+    #[arg(long = "min-r-per-1k-bars-retention", default_value_t = 0.50)]
+    pub min_r_per_1k_bars_retention: f64,
+
+    /// Disable the R-per-1k-bars retention gate.
+    #[arg(
+        long = "no-r-per-1k-bars-retention",
+        default_value_t = false,
+        conflicts_with = "min_r_per_1k_bars_retention"
+    )]
+    pub no_r_per_1k_bars_retention: bool,
+
+    /// Minimum post/pre expectancy retention required by selection.
+    #[arg(long = "min-expectancy-retention", default_value_t = 0.50)]
+    pub min_expectancy_retention: f64,
+
+    /// Disable the expectancy retention gate.
+    #[arg(
+        long = "no-expectancy-retention",
+        default_value_t = false,
+        conflicts_with = "min_expectancy_retention"
+    )]
+    pub no_expectancy_retention: bool,
+
+    /// Optional post/pre annualized-R retention gate.
+    #[arg(long = "min-annualized-r-retention")]
+    pub min_annualized_r_retention: Option<f64>,
+
+    /// Optional raw post/pre Total R retention gate. Prefer normalized gates.
+    #[arg(long = "min-raw-total-r-retention")]
+    pub min_raw_total_r_retention: Option<f64>,
 
     #[arg(long = "max-single-trade-contribution")]
     pub max_single_trade_contribution: Option<f64>,
@@ -1545,6 +1603,13 @@ impl FormulaRankByValue {
             Self::Frs => RankBy::Frs,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CalmarEquity => "calmar-equity",
+            Self::Frs => "frs",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
@@ -1651,6 +1716,15 @@ impl FrsScopeValue {
             Self::Pre => FrsScope::Pre,
             Self::Post => FrsScope::Post,
             Self::All => FrsScope::All,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Pre => "pre",
+            Self::Post => "post",
+            Self::All => "all",
         }
     }
 }
@@ -1852,6 +1926,105 @@ mod tests {
                 "expected {flag} to be rejected as an unknown argument, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn removed_selection_degradation_alias_is_rejected() {
+        let err = Cli::try_parse_from([
+            "barsmith",
+            "eval-formulas",
+            "--prepared",
+            "prepared.csv",
+            "--formulas",
+            "formulas.txt",
+            "--cutoff",
+            "2024-12-31",
+            "--max-return-degradation",
+            "0.5",
+        ])
+        .expect_err("raw degradation alias should not parse");
+
+        assert!(
+            matches!(err.kind(), clap::error::ErrorKind::UnknownArgument),
+            "expected raw degradation alias to be rejected, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn normalized_retention_gates_can_be_disabled_explicitly() {
+        let cli = Cli::try_parse_from([
+            "barsmith",
+            "eval-formulas",
+            "--prepared",
+            "prepared.csv",
+            "--formulas",
+            "formulas.txt",
+            "--target",
+            "atr_tp_atr_stop",
+            "--cutoff",
+            "2024-12-31",
+            "--no-r-per-1k-bars-retention",
+            "--no-expectancy-retention",
+        ])
+        .expect("eval-formulas should parse disabled normalized gates");
+
+        let Commands::EvalFormulas(args) = cli.command else {
+            panic!("expected eval-formulas command");
+        };
+
+        assert!(args.no_r_per_1k_bars_retention);
+        assert!(args.no_expectancy_retention);
+
+        let cli = Cli::try_parse_from([
+            "barsmith",
+            "select",
+            "validate",
+            "--source-output-dir",
+            "runs/artifacts/comb/atr_tp_atr_stop/long/tiny/example",
+            "--prepared",
+            "prepared.csv",
+            "--target",
+            "atr_tp_atr_stop",
+            "--cutoff",
+            "2024-12-31",
+            "--research-protocol",
+            "research_protocol.json",
+            "--no-r-per-1k-bars-retention",
+            "--no-expectancy-retention",
+        ])
+        .expect("select validate should parse disabled normalized gates");
+
+        let Commands::Select(SelectCommand::Validate(args)) = cli.command else {
+            panic!("expected select validate command");
+        };
+
+        assert!(args.no_r_per_1k_bars_retention);
+        assert!(args.no_expectancy_retention);
+    }
+
+    #[test]
+    fn normalized_retention_disable_flags_conflict_with_floor_values() {
+        let err = Cli::try_parse_from([
+            "barsmith",
+            "eval-formulas",
+            "--prepared",
+            "prepared.csv",
+            "--formulas",
+            "formulas.txt",
+            "--target",
+            "atr_tp_atr_stop",
+            "--cutoff",
+            "2024-12-31",
+            "--min-r-per-1k-bars-retention",
+            "0.5",
+            "--no-r-per-1k-bars-retention",
+        ])
+        .expect_err("explicit floor and disable flag should conflict");
+
+        assert!(
+            matches!(err.kind(), clap::error::ErrorKind::ArgumentConflict),
+            "expected normalized retention flags to conflict, got {err:?}"
+        );
     }
 
     #[test]

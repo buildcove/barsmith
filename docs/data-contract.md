@@ -14,9 +14,11 @@ The built-in `comb` preparation path expects these columns:
 - `low`
 - `close`
 
-Volume is optional for the example target. Timestamps should be parseable and
-stable across reruns. Keep source files outside Git when they contain real
-market data.
+Volume is optional for the example target. Timestamps must be non-null,
+strictly increasing, and stable across reruns. RFC3339 timestamps are preferred;
+Barsmith also accepts `YYYY-MM-DD`, `YYYY-MM-DD HH:MM[:SS[.fraction]]`, and
+`YYYY-MM-DDTHH:MM[:SS[.fraction]]` when it only needs calendar-date filtering.
+Keep source files outside Git when they contain real market data.
 
 CSV parsing is strict. Malformed numeric OHLC values should fail preparation or
 evaluation instead of being silently converted to nulls. Fix the source file or

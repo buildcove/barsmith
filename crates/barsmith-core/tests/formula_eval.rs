@@ -11,6 +11,7 @@ use barsmith_core::frs::FrsOptions;
 use barsmith_core::protocol::ResearchStage;
 use barsmith_core::selection::{SelectionMode, SelectionPolicy};
 use chrono::NaiveDate;
+use tempfile::tempdir;
 
 fn fixture_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -59,7 +60,9 @@ fn request(stacking_mode: StackingMode) -> FormulaEvalRequest {
             post_min_trades: 1,
             post_warn_below_trades: 1,
             min_pre_frs: Some(0.0),
-            max_return_degradation: None,
+            min_r_per_1k_bars_retention: None,
+            min_expectancy_retention: None,
+            min_raw_total_r_retention: None,
             purge_cross_boundary_exits: false,
             ..SelectionPolicy::default()
         },
@@ -164,4 +167,50 @@ fn window_guards_report_embargo_and_cross_boundary_purge() {
     assert!(report.pre.guard.cross_boundary_rows_purged > 0);
     assert!(report.post.guard.cross_boundary_rows_purged > 0);
     assert!(report.selection.is_none());
+}
+
+#[test]
+fn selection_fails_when_cutoff_leaves_empty_post_window() {
+    let mut req = request(StackingMode::NoStacking);
+    req.cutoff = NaiveDate::from_ymd_opt(2026, 1, 1).unwrap();
+
+    let err = run_formula_evaluation(&req).expect_err("empty post window should fail selection");
+    let message = err.to_string();
+    assert!(
+        message.contains("non-empty post window"),
+        "error should explain the empty post window: {message}"
+    );
+}
+
+#[test]
+fn duplicate_timestamps_fail_before_selection() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("duplicate_timestamp_prepared.csv");
+    let fixture = fs::read_to_string(fixture_path("formula_eval_prepared.csv")).unwrap();
+    let duplicate = fixture.replace("2025-01-02T00:00:00Z", "2025-01-01T00:00:00Z");
+    fs::write(&path, duplicate).unwrap();
+
+    let mut req = request(StackingMode::NoStacking);
+    req.prepared_path = path;
+
+    let err = run_formula_evaluation(&req).expect_err("duplicate timestamp should fail");
+    let message = err.to_string();
+    assert!(
+        message.contains("duplicate timestamp"),
+        "error should explain the duplicate timestamp: {message}"
+    );
+}
+
+#[test]
+fn timestamp_order_accepts_parseable_noncanonical_strings() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("noncanonical_timestamp_prepared.csv");
+    let fixture = fs::read_to_string(fixture_path("formula_eval_prepared.csv")).unwrap();
+    let noncanonical = fixture.replace("2025-01-02T00:00:00Z", "2025-01-01 00:30:00");
+    fs::write(&path, noncanonical).unwrap();
+
+    let mut req = request(StackingMode::NoStacking);
+    req.prepared_path = path;
+
+    run_formula_evaluation(&req).expect("parseable noncanonical timestamps should preserve order");
 }
