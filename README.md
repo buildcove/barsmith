@@ -183,6 +183,14 @@ happens before preparation and catalog generation; the evaluator still receives
 plain prepared columns, so extension support does not add dispatch overhead to
 the search hot path.
 
+`barsmith_core::search_runtime` exposes the small domain-neutral pieces that
+other Rust adapters can reuse without depending on private strategy code:
+deterministic runtime predicates, a catalog-backed index combination batcher,
+and compact bitset masks for count-first filtering. Domain adapters still own
+their own strategy semantics, result schemas, and promotion gates. Keep those
+adapters monomorphized and benchmarked before moving any abstraction into a
+hot loop.
+
 ## Development Gate
 
 Before ending an implementation pass:

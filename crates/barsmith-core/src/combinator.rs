@@ -600,6 +600,7 @@ impl Iterator for SeekableIndexIterator {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct FeaturePools {
     features: Vec<FeatureDescriptor>,
 }

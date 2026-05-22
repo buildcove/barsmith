@@ -32,6 +32,7 @@ pub mod protocol;
 mod run_identity;
 pub mod run_policy;
 pub mod s3;
+pub mod search_runtime;
 pub mod selection;
 pub mod stats;
 pub mod storage;
