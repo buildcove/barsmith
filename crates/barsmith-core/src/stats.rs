@@ -82,6 +82,76 @@ pub fn benchmark_core_statistics_checksum_for_returns(returns: &[f64], repeats: 
 
 #[cfg(feature = "bench-api")]
 pub fn benchmark_search_drawdown_stop_checksum(rows: usize, repeats: usize) -> f64 {
+    benchmark_core_no_stacking_search_checksum(rows, repeats, Some(30.0))
+}
+
+#[cfg(feature = "bench-api")]
+pub fn benchmark_search_core_no_stacking_checksum(rows: usize, repeats: usize) -> f64 {
+    benchmark_search_checksum(
+        rows,
+        repeats,
+        None,
+        StatsDetail::Core,
+        StackingMode::NoStacking,
+    )
+}
+
+#[cfg(feature = "bench-api")]
+pub fn benchmark_search_full_no_stacking_checksum(rows: usize, repeats: usize) -> f64 {
+    benchmark_search_checksum(
+        rows,
+        repeats,
+        None,
+        StatsDetail::Full,
+        StackingMode::NoStacking,
+    )
+}
+
+#[cfg(feature = "bench-api")]
+pub fn benchmark_search_core_stacking_checksum(rows: usize, repeats: usize) -> f64 {
+    benchmark_search_checksum(
+        rows,
+        repeats,
+        None,
+        StatsDetail::Core,
+        StackingMode::Stacking,
+    )
+}
+
+#[cfg(feature = "bench-api")]
+pub fn benchmark_search_full_stacking_checksum(rows: usize, repeats: usize) -> f64 {
+    benchmark_search_checksum(
+        rows,
+        repeats,
+        None,
+        StatsDetail::Full,
+        StackingMode::Stacking,
+    )
+}
+
+#[cfg(feature = "bench-api")]
+fn benchmark_core_no_stacking_search_checksum(
+    rows: usize,
+    repeats: usize,
+    max_drawdown_gate: Option<f64>,
+) -> f64 {
+    benchmark_search_checksum(
+        rows,
+        repeats,
+        max_drawdown_gate,
+        StatsDetail::Core,
+        StackingMode::NoStacking,
+    )
+}
+
+#[cfg(feature = "bench-api")]
+fn benchmark_search_checksum(
+    rows: usize,
+    repeats: usize,
+    max_drawdown_gate: Option<f64>,
+    stats_detail: StatsDetail,
+    stacking_mode: StackingMode,
+) -> f64 {
     let rows = rows.max(64);
     let target = Arc::new((0..rows).map(|idx| idx % 37 == 0).collect::<Vec<_>>());
     let rewards = Arc::new(
@@ -103,10 +173,10 @@ pub fn benchmark_search_drawdown_stop_checksum(rows: usize, repeats: usize) -> f
         risk_per_contract_dollar: Some(risk_per_contract_dollar),
         eligible: None,
         trade_gate_bitset: Some(trade_gate),
-        stacking_mode: StackingMode::NoStacking,
+        stacking_mode,
         exit_indices,
         row_count: rows,
-        stats_detail: StatsDetail::Core,
+        stats_detail,
         position_sizing: PositionSizingMode::Contracts,
         min_contracts: 1,
         max_contracts: None,
@@ -132,7 +202,7 @@ pub fn benchmark_search_drawdown_stop_checksum(rows: usize, repeats: usize) -> f
             &ctx,
             &catalog,
             rows / 4,
-            Some(30.0),
+            max_drawdown_gate,
         )
         .expect("benchmark search evaluation should be valid");
         checksum += evaluation.stat.max_drawdown
@@ -460,9 +530,7 @@ impl EvaluationContext {
         self.equity_time_years
     }
 
-    /// Return true if the named feature corresponds to a feature-to-feature
-    /// comparison (i.e., its ComparisonSpec has a right-hand-side feature).
-    /// Feature-to-constant thresholds return false.
+    /// Pairwise predicates carry a right-hand-side feature; scalar thresholds do not.
     pub fn is_feature_pair(&self, feature: &str) -> bool {
         match self.comparisons.get(feature) {
             Some(spec) => spec.rhs_feature.is_some(),
@@ -489,7 +557,6 @@ impl EvaluationContext {
     }
 
     fn build_comparison_mask(&self, feature: &str, spec: &ComparisonSpec) -> Result<MaskBuffer> {
-        // Feature-to-feature comparison
         if let Some(rhs) = &spec.rhs_feature {
             let left = self
                 .data
@@ -517,7 +584,6 @@ impl EvaluationContext {
             return Ok(self.mask_cache.get_or_insert(feature, mask));
         }
 
-        // Feature-to-threshold comparison
         let threshold = spec.threshold.unwrap_or(0.0);
         let column = self
             .data
@@ -905,6 +971,29 @@ fn count_first_under_min(
     Some(stat)
 }
 
+#[inline(always)]
+fn scan_bitsets_gated<F>(
+    combo_bitsets: &[&BitsetMask],
+    max_len: usize,
+    scan_gate: Option<&BitsetMask>,
+    use_simd: bool,
+    on_hit: &mut F,
+) -> usize
+where
+    F: FnMut(usize),
+{
+    #[cfg(feature = "simd-eval")]
+    {
+        if use_simd {
+            return scan_bitsets_simd_dyn_gated(combo_bitsets, max_len, scan_gate, None, on_hit);
+        }
+    }
+    #[cfg(not(feature = "simd-eval"))]
+    let _ = use_simd;
+
+    scan_bitsets_scalar_dyn_gated(combo_bitsets, max_len, scan_gate, None, on_hit)
+}
+
 pub fn evaluate_combination_indices_profiled(
     indices: &[usize],
     ctx: &EvaluationContext,
@@ -1168,11 +1257,12 @@ fn evaluate_for_bitsets_profiled(
                 profile.trades += total as u64;
 
                 let finalize_start = Instant::now();
-                let stat = if total < min_sample_size {
+                let mut stat = if total < min_sample_size {
                     StatSummary::under_min(depth, total)
                 } else {
                     acc.finalize(depth, label_hits, ctx.equity_time_years())
                 };
+                stat.mask_hits = scan_total;
                 profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
                 (stat, profile)
             } else {
@@ -1257,11 +1347,12 @@ fn evaluate_for_bitsets_profiled(
                 profile.trades += total as u64;
 
                 let finalize_start = Instant::now();
-                let stat = if total < min_sample_size {
+                let mut stat = if total < min_sample_size {
                     StatSummary::under_min(depth, total)
                 } else {
                     acc.finalize(depth, label_hits, ctx.equity_time_years())
                 };
+                stat.mask_hits = scan_total;
                 profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
                 (stat, profile)
             }
@@ -1362,7 +1453,7 @@ fn evaluate_for_bitsets_profiled(
                         profile.trades += total as u64;
 
                         let finalize_start = Instant::now();
-                        let stat = if total < min_sample_size {
+                        let mut stat = if total < min_sample_size {
                             StatSummary::under_min(depth, total)
                         } else {
                             compute_statistics(
@@ -1384,6 +1475,7 @@ fn evaluate_for_bitsets_profiled(
                                 ctx.margin_per_contract_dollar(),
                             )
                         };
+                        stat.mask_hits = scan_total;
                         profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
                         (stat, profile)
                     } else {
@@ -1459,7 +1551,7 @@ fn evaluate_for_bitsets_profiled(
                         profile.trades += total as u64;
 
                         let finalize_start = Instant::now();
-                        let stat = if total < min_sample_size {
+                        let mut stat = if total < min_sample_size {
                             StatSummary::under_min(depth, total)
                         } else {
                             compute_statistics(
@@ -1481,6 +1573,7 @@ fn evaluate_for_bitsets_profiled(
                                 ctx.margin_per_contract_dollar(),
                             )
                         };
+                        stat.mask_hits = scan_total;
                         profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
                         (stat, profile)
                     }
@@ -1558,7 +1651,7 @@ fn evaluate_for_bitsets_profiled(
             profile.trades += total as u64;
 
             let finalize_start = Instant::now();
-            let stat = if total < min_sample_size {
+            let mut stat = if total < min_sample_size {
                 StatSummary::under_min(depth, total)
             } else {
                 compute_statistics(
@@ -1580,6 +1673,7 @@ fn evaluate_for_bitsets_profiled(
                     ctx.margin_per_contract_dollar(),
                 )
             };
+            stat.mask_hits = scan_total;
             profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
             (stat, profile)
         } else {
@@ -1638,7 +1732,7 @@ fn evaluate_for_bitsets_profiled(
             profile.trades += total as u64;
 
             let finalize_start = Instant::now();
-            let stat = if total < min_sample_size {
+            let mut stat = if total < min_sample_size {
                 StatSummary::under_min(depth, total)
             } else {
                 compute_statistics(
@@ -1660,6 +1754,7 @@ fn evaluate_for_bitsets_profiled(
                     ctx.margin_per_contract_dollar(),
                 )
             };
+            stat.mask_hits = scan_total;
             profile.finalize_ns += finalize_start.elapsed().as_nanos() as u64;
             (stat, profile)
         }
@@ -1759,11 +1854,41 @@ fn evaluate_core_no_stacking_with_drawdown_stop(
     reward_series: &[f64],
     max_drawdown_gate: f64,
 ) -> SearchEvaluation {
+    match ctx.position_sizing() {
+        PositionSizingMode::Fractional => evaluate_core_no_stacking_drawdown_stop_fractional(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            max_drawdown_gate,
+        ),
+        PositionSizingMode::Contracts => evaluate_core_no_stacking_drawdown_stop_contracts(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            max_drawdown_gate,
+        ),
+    }
+}
+
+#[inline(always)]
+fn evaluate_core_no_stacking_drawdown_stop_fractional(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    max_drawdown_gate: f64,
+) -> SearchEvaluation {
     let target = ctx.target();
     let exit_indices = ctx.scan_exit_indices();
     let scan_gate = ctx.trade_gate_bitset();
-    let position_sizing = ctx.position_sizing();
-    let risk_per_contract = ctx.risk_per_contract_dollar();
     let min_contracts = ctx.min_contracts();
     let max_contracts = ctx.max_contracts();
     let mut total = 0usize;
@@ -1786,13 +1911,7 @@ fn evaluate_core_no_stacking_with_drawdown_stop(
 
         total += 1;
         acc.total_bars += 1;
-        match position_sizing {
-            PositionSizingMode::Fractional => acc.push_fractional(rr_net),
-            PositionSizingMode::Contracts => {
-                let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
-                acc.push_contracts(rr_net, rpc);
-            }
-        }
+        acc.push_fractional(rr_net);
         if target[idx] {
             label_hits += 1;
         }
@@ -1817,19 +1936,757 @@ fn evaluate_core_no_stacking_with_drawdown_stop(
     let scan =
         scan_bitsets_scalar_dyn_gated_until(combo_bitsets, max_len, scan_gate, None, &mut on_hit);
 
+    finish_core_no_stacking_drawdown_stop(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan.mask_hits,
+        scan.completed,
+        stopped_by_drawdown,
+        acc,
+    )
+}
+
+#[inline(always)]
+fn evaluate_core_no_stacking_drawdown_stop_contracts(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    max_drawdown_gate: f64,
+) -> SearchEvaluation {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let min_contracts = ctx.min_contracts();
+    let max_contracts = ctx.max_contracts();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut stopped_by_drawdown = false;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        min_contracts,
+        max_contracts,
+        ctx.margin_per_contract_dollar(),
+    );
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return true;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
+        acc.push_contracts(rr_net, rpc);
+        if target[idx] {
+            label_hits += 1;
+        }
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+
+        if acc.max_drawdown_abs() > max_drawdown_gate {
+            stopped_by_drawdown = true;
+            return false;
+        }
+        true
+    };
+
+    let scan =
+        scan_bitsets_scalar_dyn_gated_until(combo_bitsets, max_len, scan_gate, None, &mut on_hit);
+
+    finish_core_no_stacking_drawdown_stop(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan.mask_hits,
+        scan.completed,
+        stopped_by_drawdown,
+        acc,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn finish_core_no_stacking_drawdown_stop(
+    depth: usize,
+    ctx: &EvaluationContext,
+    min_sample_size: usize,
+    total: usize,
+    label_hits: usize,
+    mask_hits: usize,
+    scan_completed: bool,
+    stopped_by_drawdown: bool,
+    acc: CoreStatsAccumulator,
+) -> SearchEvaluation {
     if total < min_sample_size && !stopped_by_drawdown {
         let mut stat = StatSummary::under_min(depth, total);
-        stat.mask_hits = scan.mask_hits;
+        stat.mask_hits = mask_hits;
         return SearchEvaluation::subset_evidence_safe(stat);
     }
 
     let mut stat = acc.finalize(depth, label_hits, ctx.equity_time_years());
-    stat.mask_hits = scan.mask_hits;
-    if stopped_by_drawdown || !scan.completed {
+    stat.mask_hits = mask_hits;
+    if stopped_by_drawdown || !scan_completed {
         SearchEvaluation::stopped_by_drawdown(stat)
     } else {
         SearchEvaluation::subset_evidence_safe(stat)
     }
+}
+
+fn evaluate_core_no_stacking(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    match ctx.position_sizing() {
+        PositionSizingMode::Fractional => evaluate_core_no_stacking_fractional(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            use_simd,
+        ),
+        PositionSizingMode::Contracts => evaluate_core_no_stacking_contracts(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            use_simd,
+        ),
+    }
+}
+
+fn evaluate_core_stacking(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    match ctx.position_sizing() {
+        PositionSizingMode::Fractional => evaluate_core_stacking_fractional(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            use_simd,
+        ),
+        PositionSizingMode::Contracts => evaluate_core_stacking_contracts(
+            depth,
+            ctx,
+            combo_bitsets,
+            min_sample_size,
+            max_len,
+            reward_series,
+            use_simd,
+        ),
+    }
+}
+
+fn evaluate_full_no_stacking(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    RETURNS_BUFFER.with(|cell| {
+        let mut returns = cell.borrow_mut();
+        returns.clear();
+
+        match ctx.position_sizing() {
+            PositionSizingMode::Fractional => evaluate_full_no_stacking_fractional(
+                depth,
+                ctx,
+                combo_bitsets,
+                min_sample_size,
+                max_len,
+                reward_series,
+                use_simd,
+                &mut returns,
+            ),
+            PositionSizingMode::Contracts => RISK_PER_CONTRACT_BUFFER.with(|risk_cell| {
+                let mut risks = risk_cell.borrow_mut();
+                risks.clear();
+                evaluate_full_no_stacking_contracts(
+                    depth,
+                    ctx,
+                    combo_bitsets,
+                    min_sample_size,
+                    max_len,
+                    reward_series,
+                    use_simd,
+                    &mut returns,
+                    &mut risks,
+                )
+            }),
+        }
+    })
+}
+
+fn evaluate_full_stacking(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    RETURNS_BUFFER.with(|cell| {
+        let mut returns = cell.borrow_mut();
+        returns.clear();
+
+        match ctx.position_sizing() {
+            PositionSizingMode::Fractional => evaluate_full_stacking_fractional(
+                depth,
+                ctx,
+                combo_bitsets,
+                min_sample_size,
+                max_len,
+                reward_series,
+                use_simd,
+                &mut returns,
+            ),
+            PositionSizingMode::Contracts => RISK_PER_CONTRACT_BUFFER.with(|risk_cell| {
+                let mut risks = risk_cell.borrow_mut();
+                risks.clear();
+                evaluate_full_stacking_contracts(
+                    depth,
+                    ctx,
+                    combo_bitsets,
+                    min_sample_size,
+                    max_len,
+                    reward_series,
+                    use_simd,
+                    &mut returns,
+                    &mut risks,
+                )
+            }),
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_core_stacking_fractional(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    let target = ctx.target();
+    let scan_gate = ctx.trade_gate_bitset();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        ctx.min_contracts(),
+        ctx.max_contracts(),
+        ctx.margin_per_contract_dollar(),
+    );
+
+    let mut on_hit = |idx: usize| {
+        if idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        acc.push_fractional(rr_net);
+        if target[idx] {
+            label_hits += 1;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_core_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        acc,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_core_stacking_contracts(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    let target = ctx.target();
+    let scan_gate = ctx.trade_gate_bitset();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        ctx.min_contracts(),
+        ctx.max_contracts(),
+        ctx.margin_per_contract_dollar(),
+    );
+
+    let mut on_hit = |idx: usize| {
+        if idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
+        acc.push_contracts(rr_net, rpc);
+        if target[idx] {
+            label_hits += 1;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_core_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        acc,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_full_stacking_fractional(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+    returns: &mut Vec<f64>,
+) -> StatSummary {
+    let target = ctx.target();
+    let scan_gate = ctx.trade_gate_bitset();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+        total += 1;
+        if target[idx] {
+            label_hits += 1;
+        }
+        returns.push(rr_net);
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_full_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        returns,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_full_stacking_contracts(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+    returns: &mut Vec<f64>,
+    risks: &mut Vec<f64>,
+) -> StatSummary {
+    let target = ctx.target();
+    let scan_gate = ctx.trade_gate_bitset();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+        total += 1;
+        if target[idx] {
+            label_hits += 1;
+        }
+        returns.push(rr_net);
+        let rpc = risk_per_contract
+            .and_then(|values| values.get(idx).copied())
+            .unwrap_or(f64::NAN);
+        risks.push(rpc);
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_full_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        returns,
+        Some(risks),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_full_no_stacking_fractional(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+    returns: &mut Vec<f64>,
+) -> StatSummary {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+        total += 1;
+        if target[idx] {
+            label_hits += 1;
+        }
+        returns.push(rr_net);
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_full_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        returns,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_full_no_stacking_contracts(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+    returns: &mut Vec<f64>,
+    risks: &mut Vec<f64>,
+) -> StatSummary {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+        total += 1;
+        if target[idx] {
+            label_hits += 1;
+        }
+        returns.push(rr_net);
+        let rpc = risk_per_contract
+            .and_then(|values| values.get(idx).copied())
+            .unwrap_or(f64::NAN);
+        risks.push(rpc);
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_full_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        returns,
+        Some(risks),
+    )
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn finish_full_stats(
+    depth: usize,
+    ctx: &EvaluationContext,
+    min_sample_size: usize,
+    total: usize,
+    label_hits: usize,
+    mask_hits: usize,
+    returns: &[f64],
+    risks: Option<&[f64]>,
+) -> StatSummary {
+    if total < min_sample_size {
+        let mut stat = StatSummary::under_min(depth, total);
+        stat.mask_hits = mask_hits;
+        return stat;
+    }
+
+    let mut stat = compute_statistics(
+        depth,
+        total,
+        label_hits,
+        Some(returns),
+        risks,
+        ctx.row_count(),
+        ctx.stats_detail,
+        ctx.position_sizing(),
+        ctx.dollars_per_r(),
+        ctx.cost_per_trade_r(),
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        ctx.equity_time_years(),
+        ctx.min_contracts(),
+        ctx.max_contracts(),
+        ctx.margin_per_contract_dollar(),
+    );
+    stat.mask_hits = mask_hits;
+    stat
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_core_no_stacking_fractional(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        ctx.min_contracts(),
+        ctx.max_contracts(),
+        ctx.margin_per_contract_dollar(),
+    );
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        acc.push_fractional(rr_net);
+        if target[idx] {
+            label_hits += 1;
+        }
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_core_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        acc,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn evaluate_core_no_stacking_contracts(
+    depth: usize,
+    ctx: &EvaluationContext,
+    combo_bitsets: &[&BitsetMask],
+    min_sample_size: usize,
+    max_len: usize,
+    reward_series: &[f64],
+    use_simd: bool,
+) -> StatSummary {
+    let target = ctx.target();
+    let exit_indices = ctx.scan_exit_indices();
+    let scan_gate = ctx.trade_gate_bitset();
+    let risk_per_contract = ctx.risk_per_contract_dollar();
+    let mut total = 0usize;
+    let mut label_hits = 0usize;
+    let mut acc = CoreStatsAccumulator::new(
+        ctx.capital_dollar(),
+        ctx.risk_pct_per_trade(),
+        ctx.min_contracts(),
+        ctx.max_contracts(),
+        ctx.margin_per_contract_dollar(),
+    );
+    let mut next_free_idx = 0usize;
+
+    let mut on_hit = |idx: usize| {
+        if idx < next_free_idx || idx >= reward_series.len() {
+            return;
+        }
+        let rr_net = reward_series[idx];
+
+        total += 1;
+        acc.total_bars += 1;
+        let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
+        acc.push_contracts(rr_net, rpc);
+        if target[idx] {
+            label_hits += 1;
+        }
+
+        let exit_i = exit_indices[idx];
+        let candidate = if exit_i == usize::MAX || exit_i < idx {
+            idx.saturating_add(1)
+        } else {
+            exit_i
+        };
+        if candidate > next_free_idx {
+            next_free_idx = candidate;
+        }
+    };
+
+    let scan_total = scan_bitsets_gated(combo_bitsets, max_len, scan_gate, use_simd, &mut on_hit);
+    finish_core_stats(
+        depth,
+        ctx,
+        min_sample_size,
+        total,
+        label_hits,
+        scan_total,
+        acc,
+    )
+}
+
+#[inline(always)]
+fn finish_core_stats(
+    depth: usize,
+    ctx: &EvaluationContext,
+    min_sample_size: usize,
+    total: usize,
+    label_hits: usize,
+    mask_hits: usize,
+    acc: CoreStatsAccumulator,
+) -> StatSummary {
+    if total < min_sample_size {
+        let mut stat = StatSummary::under_min(depth, total);
+        stat.mask_hits = mask_hits;
+        return stat;
+    }
+
+    let mut stat = acc.finalize(depth, label_hits, ctx.equity_time_years());
+    stat.mask_hits = mask_hits;
+    stat
 }
 
 #[allow(clippy::collapsible_else_if)]
@@ -1850,7 +2707,6 @@ fn evaluate_for_bitsets(
     };
     let scan_gate = ctx.trade_gate_bitset();
     let position_sizing = ctx.position_sizing();
-    let risk_per_contract = ctx.risk_per_contract_dollar();
     let min_contracts = ctx.min_contracts();
     let max_contracts = ctx.max_contracts();
     // All bitsets are built from masks aligned to the target length, but
@@ -1910,347 +2766,48 @@ fn evaluate_for_bitsets(
         // the RR sequence for percentiles, streaks, and richer metrics.
         if matches!(ctx.stats_detail, StatsDetail::Core) {
             if no_stacking {
-                let mut total = 0usize;
-                let mut label_hits = 0usize;
-                let mut acc = CoreStatsAccumulator::new(
-                    ctx.capital_dollar(),
-                    ctx.risk_pct_per_trade(),
-                    min_contracts,
-                    max_contracts,
-                    ctx.margin_per_contract_dollar(),
-                );
-                let mut next_free_idx = 0usize;
-
-                let mut on_hit = |idx: usize| {
-                    if idx < next_free_idx {
-                        return;
-                    }
-                    if idx >= reward_series.len() {
-                        return;
-                    }
-                    let rr_net = reward_series[idx];
-
-                    total += 1;
-                    acc.total_bars += 1;
-                    match position_sizing {
-                        PositionSizingMode::Fractional => acc.push_fractional(rr_net),
-                        PositionSizingMode::Contracts => {
-                            let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
-                            acc.push_contracts(rr_net, rpc);
-                        }
-                    }
-                    if target[idx] {
-                        label_hits += 1;
-                    }
-
-                    let exit_i = exit_indices[idx];
-                    let candidate = if exit_i == usize::MAX || exit_i < idx {
-                        idx.saturating_add(1)
-                    } else {
-                        exit_i
-                    };
-                    if candidate > next_free_idx {
-                        next_free_idx = candidate;
-                    }
-                };
-
-                let scan_total = if use_simd {
-                    #[cfg(feature = "simd-eval")]
-                    {
-                        scan_bitsets_simd_dyn_gated(
-                            combo_bitsets,
-                            max_len,
-                            scan_gate,
-                            None,
-                            &mut on_hit,
-                        )
-                    }
-                    #[cfg(not(feature = "simd-eval"))]
-                    {
-                        scan_bitsets_scalar_dyn_gated(
-                            combo_bitsets,
-                            max_len,
-                            scan_gate,
-                            None,
-                            &mut on_hit,
-                        )
-                    }
-                } else {
-                    scan_bitsets_scalar_dyn_gated(
-                        combo_bitsets,
-                        max_len,
-                        scan_gate,
-                        None,
-                        &mut on_hit,
-                    )
-                };
-
-                if total < min_sample_size {
-                    let mut stat = StatSummary::under_min(depth, total);
-                    stat.mask_hits = scan_total;
-                    stat
-                } else {
-                    let mut stat = acc.finalize(depth, label_hits, ctx.equity_time_years());
-                    stat.mask_hits = scan_total;
-                    stat
-                }
+                evaluate_core_no_stacking(
+                    depth,
+                    ctx,
+                    combo_bitsets,
+                    min_sample_size,
+                    max_len,
+                    reward_series,
+                    use_simd,
+                )
             } else {
-                let mut total = 0usize;
-                let mut label_hits = 0usize;
-                let mut acc = CoreStatsAccumulator::new(
-                    ctx.capital_dollar(),
-                    ctx.risk_pct_per_trade(),
-                    min_contracts,
-                    max_contracts,
-                    ctx.margin_per_contract_dollar(),
-                );
-
-                let mut on_hit = |idx: usize| {
-                    if idx >= reward_series.len() {
-                        return;
-                    }
-                    let rr_net = reward_series[idx];
-
-                    total += 1;
-                    acc.total_bars += 1;
-                    match position_sizing {
-                        PositionSizingMode::Fractional => acc.push_fractional(rr_net),
-                        PositionSizingMode::Contracts => {
-                            let rpc = risk_per_contract.and_then(|values| values.get(idx).copied());
-                            acc.push_contracts(rr_net, rpc);
-                        }
-                    }
-                    if target[idx] {
-                        label_hits += 1;
-                    }
-                };
-
-                let scan_total = if use_simd {
-                    #[cfg(feature = "simd-eval")]
-                    {
-                        scan_bitsets_simd_dyn_gated(
-                            combo_bitsets,
-                            max_len,
-                            scan_gate,
-                            None,
-                            &mut on_hit,
-                        )
-                    }
-                    #[cfg(not(feature = "simd-eval"))]
-                    {
-                        scan_bitsets_scalar_dyn_gated(
-                            combo_bitsets,
-                            max_len,
-                            scan_gate,
-                            None,
-                            &mut on_hit,
-                        )
-                    }
-                } else {
-                    scan_bitsets_scalar_dyn_gated(
-                        combo_bitsets,
-                        max_len,
-                        scan_gate,
-                        None,
-                        &mut on_hit,
-                    )
-                };
-
-                if total < min_sample_size {
-                    let mut stat = StatSummary::under_min(depth, total);
-                    stat.mask_hits = scan_total;
-                    stat
-                } else {
-                    let mut stat = acc.finalize(depth, label_hits, ctx.equity_time_years());
-                    stat.mask_hits = scan_total;
-                    stat
-                }
+                evaluate_core_stacking(
+                    depth,
+                    ctx,
+                    combo_bitsets,
+                    min_sample_size,
+                    max_len,
+                    reward_series,
+                    use_simd,
+                )
             }
         } else {
-            RETURNS_BUFFER.with(|cell| {
-                let mut returns = cell.borrow_mut();
-                returns.clear();
+            if no_stacking {
+                return evaluate_full_no_stacking(
+                    depth,
+                    ctx,
+                    combo_bitsets,
+                    min_sample_size,
+                    max_len,
+                    reward_series,
+                    use_simd,
+                );
+            }
 
-                RISK_PER_CONTRACT_BUFFER.with(|risk_cell| {
-                    let mut risks = risk_cell.borrow_mut();
-                    risks.clear();
-                    let want_risk = matches!(position_sizing, PositionSizingMode::Contracts);
-
-                    if no_stacking {
-                        let mut total = 0usize;
-                        let mut label_hits = 0usize;
-                        let mut next_free_idx = 0usize;
-
-                        let mut on_hit = |idx: usize| {
-                            if idx < next_free_idx {
-                                return;
-                            }
-                            if idx >= reward_series.len() {
-                                return;
-                            }
-                            let rr_net = reward_series[idx];
-                            total += 1;
-                            if target[idx] {
-                                label_hits += 1;
-                            }
-                            returns.push(rr_net);
-                            if want_risk {
-                                let rpc = risk_per_contract
-                                    .and_then(|values| values.get(idx).copied())
-                                    .unwrap_or(f64::NAN);
-                                risks.push(rpc);
-                            }
-
-                            let exit_i = exit_indices[idx];
-                            let candidate = if exit_i == usize::MAX || exit_i < idx {
-                                idx.saturating_add(1)
-                            } else {
-                                exit_i
-                            };
-                            if candidate > next_free_idx {
-                                next_free_idx = candidate;
-                            }
-                        };
-
-                        let scan_total = if use_simd {
-                            #[cfg(feature = "simd-eval")]
-                            {
-                                scan_bitsets_simd_dyn_gated(
-                                    combo_bitsets,
-                                    max_len,
-                                    scan_gate,
-                                    None,
-                                    &mut on_hit,
-                                )
-                            }
-                            #[cfg(not(feature = "simd-eval"))]
-                            {
-                                scan_bitsets_scalar_dyn_gated(
-                                    combo_bitsets,
-                                    max_len,
-                                    scan_gate,
-                                    None,
-                                    &mut on_hit,
-                                )
-                            }
-                        } else {
-                            scan_bitsets_scalar_dyn_gated(
-                                combo_bitsets,
-                                max_len,
-                                scan_gate,
-                                None,
-                                &mut on_hit,
-                            )
-                        };
-
-                        if total < min_sample_size {
-                            let mut stat = StatSummary::under_min(depth, total);
-                            stat.mask_hits = scan_total;
-                            stat
-                        } else {
-                            let mut stat = compute_statistics(
-                                depth,
-                                total,
-                                label_hits,
-                                Some(&returns[..]),
-                                if want_risk { Some(&risks[..]) } else { None },
-                                ctx.row_count(),
-                                ctx.stats_detail,
-                                position_sizing,
-                                ctx.dollars_per_r(),
-                                ctx.cost_per_trade_r(),
-                                ctx.capital_dollar(),
-                                ctx.risk_pct_per_trade(),
-                                ctx.equity_time_years(),
-                                min_contracts,
-                                max_contracts,
-                                ctx.margin_per_contract_dollar(),
-                            );
-                            stat.mask_hits = scan_total;
-                            stat
-                        }
-                    } else {
-                        let mut total = 0usize;
-                        let mut label_hits = 0usize;
-
-                        let mut on_hit = |idx: usize| {
-                            if idx >= reward_series.len() {
-                                return;
-                            }
-                            let rr_net = reward_series[idx];
-                            total += 1;
-                            if target[idx] {
-                                label_hits += 1;
-                            }
-                            returns.push(rr_net);
-                            if want_risk {
-                                let rpc = risk_per_contract
-                                    .and_then(|values| values.get(idx).copied())
-                                    .unwrap_or(f64::NAN);
-                                risks.push(rpc);
-                            }
-                        };
-
-                        let scan_total = if use_simd {
-                            #[cfg(feature = "simd-eval")]
-                            {
-                                scan_bitsets_simd_dyn_gated(
-                                    combo_bitsets,
-                                    max_len,
-                                    scan_gate,
-                                    None,
-                                    &mut on_hit,
-                                )
-                            }
-                            #[cfg(not(feature = "simd-eval"))]
-                            {
-                                scan_bitsets_scalar_dyn_gated(
-                                    combo_bitsets,
-                                    max_len,
-                                    scan_gate,
-                                    None,
-                                    &mut on_hit,
-                                )
-                            }
-                        } else {
-                            scan_bitsets_scalar_dyn_gated(
-                                combo_bitsets,
-                                max_len,
-                                scan_gate,
-                                None,
-                                &mut on_hit,
-                            )
-                        };
-
-                        if total < min_sample_size {
-                            let mut stat = StatSummary::under_min(depth, total);
-                            stat.mask_hits = scan_total;
-                            stat
-                        } else {
-                            let mut stat = compute_statistics(
-                                depth,
-                                total,
-                                label_hits,
-                                Some(&returns[..]),
-                                if want_risk { Some(&risks[..]) } else { None },
-                                ctx.row_count(),
-                                ctx.stats_detail,
-                                position_sizing,
-                                ctx.dollars_per_r(),
-                                ctx.cost_per_trade_r(),
-                                ctx.capital_dollar(),
-                                ctx.risk_pct_per_trade(),
-                                ctx.equity_time_years(),
-                                min_contracts,
-                                max_contracts,
-                                ctx.margin_per_contract_dollar(),
-                            );
-                            stat.mask_hits = scan_total;
-                            stat
-                        }
-                    }
-                })
-            })
+            evaluate_full_stacking(
+                depth,
+                ctx,
+                combo_bitsets,
+                min_sample_size,
+                max_len,
+                reward_series,
+                use_simd,
+            )
         }
     } else {
         if no_stacking {

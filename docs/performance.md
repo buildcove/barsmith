@@ -20,7 +20,9 @@ Repository scripts that build release binaries apply a conservative Cargo job
 cap on smaller machines so validation finishes reliably. Runtime worker counts
 are unchanged. Set `BARSMITH_CARGO_BUILD_JOBS=all` when the machine has enough
 memory and you explicitly want Cargo to compile with every core, or set a
-number such as `BARSMITH_CARGO_BUILD_JOBS=4` for a fixed cap.
+number such as `BARSMITH_CARGO_BUILD_JOBS=4` for a fixed cap. The helper
+accepts only a positive integer, `0`, or `all`; malformed values fail before a
+release build starts.
 
 ## Evaluation Device
 
@@ -62,9 +64,11 @@ large runs can be audited after the fact.
 
 ### GPU Chunk Size
 
-The default GPU count-first chunk is sized for high throughput on Apple Silicon
-while staying under the adapter's storage-buffer limits. Override it only when
-benchmarking the same command on the same machine:
+The default GPU count-first chunk is sized for high throughput while staying
+under the adapter's storage-buffer limits. Apple Silicon Metal adapters default
+to 8,000,000 combinations per chunk because that was fastest on the M4 benchmark
+slice; other GPU backends keep the portable 1,000,000-combination default.
+Override it only when benchmarking the same command on the same machine:
 
 ```bash
 BARSMITH_GPU_CHUNK_COMBOS=2000000 \
@@ -97,6 +101,18 @@ Benchmark scripts only clean repo-local scratch paths under `tmp/**` or
 `target/**`; custom work directories outside those roots are rejected instead of
 being removed. Symlink components and existing non-directory paths are rejected
 too, so an unsafe work-directory value fails before the release build starts.
+Report, comparison JSON, comparison Markdown, and active baseline paths must be
+distinct. The gate rejects path collisions before running so benchmark evidence
+cannot overwrite itself. JSON and Markdown benchmark reports, standard-output
+reports, formula-evaluation exports, result exports, prepared datasets, run
+manifests, and subset-pruning cache snapshots are written through create-new
+same-directory temporary files, synced, and then replaced with a
+platform-native rename followed by a parent directory sync. On supported
+Linux/macOS filesystems, an interrupted gate leaves either the previous
+complete artifact or the next complete artifact. Cumulative Parquet result
+batches also use create-new same-directory temp files, file sync, and rename,
+but skip per-batch directory sync by design because they sit on the
+high-throughput ingest path.
 
 Targeted suites:
 
@@ -122,10 +138,65 @@ BARSMITH_PERF_REPORT=target/barsmith-bench/current.json \
 scripts/performance_gate.sh
 ```
 
-The gate reports median, p95, and mean deltas. Negative numbers are faster than
-baseline. Positive numbers are slower and should be justified or fixed.
+The gate reports median, p95, and mean deltas. Median uses the average of the
+two middle timing samples when the sample count is even. Negative numbers are
+faster than baseline. Positive numbers are slower and should be justified or
+fixed.
 Failed comparisons retry once by default to filter local benchmark noise. Set
 `BARSMITH_PERF_ATTEMPTS=1` when you need strict one-shot behavior.
+
+Targeted suites can reuse the accepted larger baseline when a dedicated
+per-suite baseline is absent. For example, `comb-depth5` can compare against
+`all-auto-baseline.json`, and `stats` can compare against the smoke
+`baseline.json`. In that subset mode the gate compares only matching benchmark
+rows and still enforces the normal regression budget for those rows.
+
+The `stats` suite also includes review-only rows for evaluator paths that were
+added after the current accepted baseline:
+
+- `search-core-no-stacking-65536x1024` covers the normal core/no-stacking
+  contract evaluator without the drawdown-stop shortcut.
+- `search-full-no-stacking-65536x256` covers full-detail no-stacking contract
+  evaluation, including RR/risk collection and percentile metrics.
+- `search-core-stacking-65536x1024` covers normal core stacking contract
+  evaluation.
+- `search-full-stacking-65536x256` covers full-detail stacking contract
+  evaluation, including RR/risk collection and percentile metrics.
+
+They remain review-only until the next intentional baseline refresh adds
+same-machine baseline rows; after that refresh they should be promoted to hard
+gates.
+
+Each benchmark report also records workload identity: command line, fixture
+path, fixture size and SHA-256, synthetic workload parameters, device mode,
+worker count, and runtime-affecting environment variables. Comparisons surface
+missing or mismatched workload identity so a speed delta is not accidentally
+attributed to code when the fixture, policy, or runtime settings changed.
+
+Comparison artifacts are intentionally fail-closed. Report-level identity
+checks guard the machine, compiler, target triple, build profile, Rust flags,
+Cargo features, and relevant environment. Each benchmark row also carries its
+own workload identity, including fixture tier/label/hash, command, sample
+counts, warmups, iterations per sample, and regression policy. A row-level
+identity mismatch is reported as `workload-mismatch`, not as a performance
+regression, because the numbers are no longer comparable. Empty reports and
+duplicate `suite::benchmark` rows are rejected before comparison. Benchmark
+rows with impossible sample counts, non-finite timing fields, negative budgets,
+or inconsistent min/median/p95/mean/max relationships are also rejected so
+malformed evidence cannot silently pass or overwrite baseline rows. The
+comparison budget arguments themselves must also be finite and non-negative.
+Benchmark run workload sizes such as samples, depth, max combinations, batch
+size, and worker count must be greater than zero at both CLI parsing and runner
+boundaries. The performance-gate shell wrapper validates the same
+environment-driven numeric knobs before building release binaries, so malformed
+values fail before producing artifacts. The benchmark smoke wrapper applies the
+same preflight to its environment overrides because smoke reports are still
+performance evidence. Suite and device selectors are also validated before the
+release build starts, so typoed environment overrides fail directly. Shared
+Cargo build-job overrides use the same fail-fast rule because they affect every
+scripted release-build gate.
+The Markdown comparison includes a Notes column with the exact field that
+drifted.
 
 ## Direct Runner
 

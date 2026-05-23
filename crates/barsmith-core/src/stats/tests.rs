@@ -397,3 +397,186 @@ true,true,true,4.0,5\n";
     assert!((high_gate.stat.max_drawdown - reference.max_drawdown).abs() < 1e-12);
     Ok(())
 }
+
+#[test]
+fn contract_drawdown_stop_matches_reference_when_gate_is_not_hit() -> Result<()> {
+    let dir = tempdir()?;
+    let csv_path = dir.path().join("contract_drawdown_stop.csv");
+    let csv = "\
+feature_a,atr_tp_atr_stop,atr_tp_atr_stop_eligible,rr_atr_tp_atr_stop,atr_tp_atr_stop_exit_i,risk_points\n\
+true,false,true,-2.0,1,10.0\n\
+true,false,true,-2.0,2,10.0\n\
+true,false,true,-2.0,3,10.0\n\
+true,true,true,4.0,4,10.0\n\
+true,true,true,4.0,5,10.0\n";
+    std::fs::write(&csv_path, csv)?;
+
+    let data = Arc::new(ColumnarData::load(&csv_path)?);
+    let mut config = dummy_config("atr_tp_atr_stop", Direction::Long);
+    config.stats_detail = StatsDetail::Core;
+    config.stacking_mode = StackingMode::NoStacking;
+    config.position_sizing = crate::config::PositionSizingMode::Contracts;
+    config.stop_distance_column = Some("risk_points".to_string());
+    config.point_value = Some(50.0);
+    config.capital_dollar = Some(100_000.0);
+    config.risk_pct_per_trade = Some(1.0);
+    config.margin_per_contract_dollar = Some(1_000.0);
+    let ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &config,
+        Arc::new(HashMap::new()),
+    )?;
+
+    let features = vec![FeatureDescriptor::boolean("feature_a", "test")];
+    let bitsets = build_bitset_catalog(&ctx, &features)?;
+    let reference = evaluate_combination_indices(&[0], &ctx, &bitsets, 1)?;
+    let high_gate = evaluate_combination_indices_search(&[0], &ctx, &bitsets, 1, Some(100.0))?;
+
+    assert!(high_gate.under_min_evidence_safe);
+    assert_eq!(high_gate.stat.total_bars, reference.total_bars);
+    assert!((high_gate.stat.max_drawdown - reference.max_drawdown).abs() < 1e-12);
+    assert!((high_gate.stat.final_capital - reference.final_capital).abs() < 1e-9);
+    Ok(())
+}
+
+#[test]
+fn contract_core_no_stacking_matches_full_detail_reference() -> Result<()> {
+    let dir = tempdir()?;
+    let csv_path = dir.path().join("contract_core_no_stacking.csv");
+    let csv = "\
+feature_a,atr_tp_atr_stop,atr_tp_atr_stop_eligible,rr_atr_tp_atr_stop,atr_tp_atr_stop_exit_i,risk_points\n\
+true,false,true,1.0,2,10.0\n\
+true,false,true,2.0,3,10.0\n\
+true,true,true,-1.0,4,10.0\n\
+true,true,true,3.0,5,10.0\n\
+true,false,true,-2.0,5,10.0\n";
+    std::fs::write(&csv_path, csv)?;
+
+    let data = Arc::new(ColumnarData::load(&csv_path)?);
+    let features = vec![FeatureDescriptor::boolean("feature_a", "test")];
+
+    let mut full_config = dummy_config("atr_tp_atr_stop", Direction::Long);
+    full_config.stats_detail = StatsDetail::Full;
+    full_config.stacking_mode = StackingMode::NoStacking;
+    full_config.position_sizing = crate::config::PositionSizingMode::Contracts;
+    full_config.stop_distance_column = Some("risk_points".to_string());
+    full_config.point_value = Some(50.0);
+    full_config.capital_dollar = Some(100_000.0);
+    full_config.risk_pct_per_trade = Some(1.0);
+    full_config.margin_per_contract_dollar = Some(1_000.0);
+    let full_ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &full_config,
+        Arc::new(HashMap::new()),
+    )?;
+    let full_bitsets = build_bitset_catalog(&full_ctx, &features)?;
+    let full = evaluate_combination_indices(&[0], &full_ctx, &full_bitsets, 1)?;
+    let (profiled_full, profile) = evaluate_combination_indices_profiled(
+        &[0],
+        &full_ctx,
+        &full_bitsets,
+        1,
+        EvalProfileMode::Fine,
+        1,
+    )?;
+
+    let mut core_config = full_config.clone();
+    core_config.stats_detail = StatsDetail::Core;
+    let core_ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &core_config,
+        Arc::new(HashMap::new()),
+    )?;
+    let core_bitsets = build_bitset_catalog(&core_ctx, &features)?;
+    let core = evaluate_combination_indices(&[0], &core_ctx, &core_bitsets, 1)?;
+
+    assert_eq!(core.mask_hits, full.mask_hits);
+    assert_eq!(core.total_bars, full.total_bars);
+    assert_eq!(core.label_hits, full.label_hits);
+    assert!((core.total_return - full.total_return).abs() < 1e-12);
+    assert!((core.max_drawdown - full.max_drawdown).abs() < 1e-12);
+    assert!((core.final_capital - full.final_capital).abs() < 1e-9);
+    assert!((core.calmar_equity - full.calmar_equity).abs() < 1e-9);
+    assert_eq!(profile.trades, full.total_bars as u64);
+    assert_eq!(profiled_full.mask_hits, full.mask_hits);
+    assert_eq!(profiled_full.total_bars, full.total_bars);
+    assert_eq!(profiled_full.label_hits, full.label_hits);
+    assert!((profiled_full.total_return - full.total_return).abs() < 1e-12);
+    assert!((profiled_full.max_drawdown - full.max_drawdown).abs() < 1e-12);
+    assert!((profiled_full.final_capital - full.final_capital).abs() < 1e-9);
+    Ok(())
+}
+
+#[test]
+fn contract_stacking_specializations_match_full_detail_reference() -> Result<()> {
+    let dir = tempdir()?;
+    let csv_path = dir.path().join("contract_stacking.csv");
+    let csv = "\
+feature_a,atr_tp_atr_stop,atr_tp_atr_stop_eligible,rr_atr_tp_atr_stop,atr_tp_atr_stop_exit_i,risk_points\n\
+true,false,true,1.0,2,10.0\n\
+true,false,true,2.0,3,10.0\n\
+true,true,true,-1.0,4,10.0\n\
+true,true,true,3.0,5,10.0\n\
+true,false,true,-2.0,5,10.0\n";
+    std::fs::write(&csv_path, csv)?;
+
+    let data = Arc::new(ColumnarData::load(&csv_path)?);
+    let features = vec![FeatureDescriptor::boolean("feature_a", "test")];
+
+    let mut full_config = dummy_config("atr_tp_atr_stop", Direction::Long);
+    full_config.stats_detail = StatsDetail::Full;
+    full_config.stacking_mode = StackingMode::Stacking;
+    full_config.position_sizing = crate::config::PositionSizingMode::Contracts;
+    full_config.stop_distance_column = Some("risk_points".to_string());
+    full_config.point_value = Some(50.0);
+    full_config.capital_dollar = Some(100_000.0);
+    full_config.risk_pct_per_trade = Some(1.0);
+    full_config.margin_per_contract_dollar = Some(1_000.0);
+    let full_ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &full_config,
+        Arc::new(HashMap::new()),
+    )?;
+    let full_bitsets = build_bitset_catalog(&full_ctx, &features)?;
+    let full = evaluate_combination_indices(&[0], &full_ctx, &full_bitsets, 1)?;
+    let (profiled_full, profile) = evaluate_combination_indices_profiled(
+        &[0],
+        &full_ctx,
+        &full_bitsets,
+        1,
+        EvalProfileMode::Fine,
+        1,
+    )?;
+
+    let mut core_config = full_config.clone();
+    core_config.stats_detail = StatsDetail::Core;
+    let core_ctx = EvaluationContext::new(
+        Arc::clone(&data),
+        Arc::new(MaskCache::with_max_entries(128)),
+        &core_config,
+        Arc::new(HashMap::new()),
+    )?;
+    let core_bitsets = build_bitset_catalog(&core_ctx, &features)?;
+    let core = evaluate_combination_indices(&[0], &core_ctx, &core_bitsets, 1)?;
+
+    assert_eq!(full.total_bars, 5);
+    assert_eq!(core.mask_hits, full.mask_hits);
+    assert_eq!(core.total_bars, full.total_bars);
+    assert_eq!(core.label_hits, full.label_hits);
+    assert!((core.total_return - full.total_return).abs() < 1e-12);
+    assert!((core.max_drawdown - full.max_drawdown).abs() < 1e-12);
+    assert!((core.final_capital - full.final_capital).abs() < 1e-9);
+    assert!((core.calmar_equity - full.calmar_equity).abs() < 1e-9);
+    assert_eq!(profile.trades, full.total_bars as u64);
+    assert_eq!(profiled_full.mask_hits, full.mask_hits);
+    assert_eq!(profiled_full.total_bars, full.total_bars);
+    assert_eq!(profiled_full.label_hits, full.label_hits);
+    assert!((profiled_full.total_return - full.total_return).abs() < 1e-12);
+    assert!((profiled_full.max_drawdown - full.max_drawdown).abs() < 1e-12);
+    assert!((profiled_full.final_capital - full.final_capital).abs() < 1e-9);
+    Ok(())
+}

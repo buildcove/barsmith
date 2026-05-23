@@ -4,6 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# shellcheck source=scripts/cargo_build_jobs.sh
+source "$ROOT/scripts/cargo_build_jobs.sh"
+barsmith_configure_cargo_build_jobs
+
 failed=0
 
 fail() {
@@ -91,8 +95,8 @@ while IFS= read -r path; do
   esac
 done < <(git ls-files)
 
-cargo test -p barsmith-target-kit framework_registry_has_no_targets
-cargo test -p barsmith-example-targets atr_example_boolean_catalog_is_the_public_demo_surface
+barsmith_cargo_with_build_jobs test -p barsmith-target-kit framework_registry_has_no_targets
+barsmith_cargo_with_build_jobs test -p barsmith-example-targets atr_example_boolean_catalog_is_the_public_demo_surface
 scripts/check_consumer_template.sh
 
 if [[ "$failed" -ne 0 ]]; then

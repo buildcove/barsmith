@@ -9,6 +9,8 @@ use ahash::AHashSet;
 use anyhow::{Context, Result};
 use tracing::{info, warn};
 
+use crate::artifact_io::{ParentDirSync, write_bytes};
+
 /// Bounded FIFO cache for under-min depth-2 pairs used by subset pruning.
 ///
 /// Keys are encoded as `i | (j << 32)` with `i < j`.
@@ -65,10 +67,7 @@ impl SubsetPruningCache {
 
     pub(crate) fn save_to_file(&self, path: &Path) -> Result<()> {
         let buf = encode_cache_snapshot(self.keys.iter().copied());
-        fs::write(path, &buf).with_context(|| {
-            format!("Failed to write subset pruning cache to {}", path.display())
-        })?;
-        Ok(())
+        write_bytes(path, &buf, ParentDirSync::Sync)
     }
 
     pub(crate) fn load_from_file(path: &Path, capacity: usize) -> Result<Self> {
@@ -105,9 +104,7 @@ impl SubsetCacheSaver {
                     let start = Instant::now();
                     let count = snapshot.len();
                     let buf = encode_cache_snapshot(snapshot);
-                    let tmp_path = path.with_extension("bin.tmp");
-                    let write_result =
-                        fs::write(&tmp_path, &buf).and_then(|_| fs::rename(&tmp_path, &path));
+                    let write_result = write_bytes(&path, &buf, ParentDirSync::Sync);
                     let elapsed_ms = (start.elapsed().as_secs_f32() * 1000.0).round() as u64;
                     match write_result {
                         Ok(_) => {

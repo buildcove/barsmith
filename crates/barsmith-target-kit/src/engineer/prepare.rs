@@ -1,8 +1,8 @@
-use std::fs::{self, File};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow};
-use barsmith_core::Config;
+use barsmith_core::{Config, artifact_io};
 use polars::prelude::*;
 use tracing::{info, warn};
 
@@ -108,16 +108,25 @@ pub fn prepare_dataset_with_options_and_registry(
     }
 
     let row_count = engineer.data_frame_mut().height();
-    let mut file = File::create(&output_path)
-        .with_context(|| format!("Unable to create {}", output_path.display()))?;
-    CsvWriter::new(&mut file)
-        .include_header(true)
-        .finish(engineer.data_frame_mut())
-        .with_context(|| "Failed to persist engineered dataset")?;
+    write_prepared_dataset(&output_path, engineer.data_frame_mut())?;
     info!(
         rows = row_count,
         path = %output_path.display(),
         "Prepared engineered dataset written for combination run"
     );
     Ok(output_path)
+}
+
+fn write_prepared_dataset(output_path: &Path, data_frame: &mut DataFrame) -> Result<()> {
+    artifact_io::write_file(
+        output_path,
+        artifact_io::ParentDirSync::Sync,
+        |mut file, _tmp_path| {
+            CsvWriter::new(&mut file)
+                .include_header(true)
+                .finish(data_frame)
+                .with_context(|| "Failed to persist engineered dataset")?;
+            Ok(file)
+        },
+    )
 }

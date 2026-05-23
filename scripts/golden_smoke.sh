@@ -14,6 +14,8 @@ FORMULA_OUT="$RUNS_ROOT/forward-test/atr_tp_atr_stop/formula_fixture/2024-12-31/
 
 cd "$ROOT"
 source "$ROOT/scripts/cargo_build_jobs.sh"
+# shellcheck source=scripts/path_safety.sh
+source "$ROOT/scripts/path_safety.sh"
 barsmith_configure_cargo_build_jobs
 
 if [[ ! -f "$CSV" ]]; then
@@ -29,7 +31,7 @@ if [[ ! -f "$FORMULA_FILE" ]]; then
   exit 1
 fi
 
-rm -rf "$OUT_ROOT"
+barsmith_clean_repo_scratch_dir "$OUT_ROOT" "golden smoke output root"
 mkdir -p "$OUT_ROOT"
 
 echo "== Barsmith golden smoke =="

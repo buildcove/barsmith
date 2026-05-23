@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -9,7 +8,7 @@ use barsmith_target_kit::TargetRegistry;
 use crate::cli::EvalFormulasArgs;
 
 use super::StandardOutputPlan;
-use super::helpers::{optional_metric, relative_to};
+use super::helpers::{optional_metric, relative_to, write_text_atomic};
 
 pub(super) fn write_forward_selection_markdown(
     plan: &StandardOutputPlan,
@@ -208,7 +207,7 @@ pub(super) fn write_forward_selection_markdown(
     }
 
     let path = plan.output_dir.join("reports").join("selection.md");
-    fs::write(&path, body).with_context(|| "failed to write reports/selection.md")?;
+    write_text_atomic(&path, body).with_context(|| "failed to write reports/selection.md")?;
     Ok(Some(path))
 }
 
@@ -271,7 +270,7 @@ pub(super) fn write_overfit_markdown(
     }
 
     let path = plan.output_dir.join("reports").join("overfit.md");
-    fs::write(&path, body).with_context(|| "failed to write reports/overfit.md")?;
+    write_text_atomic(&path, body).with_context(|| "failed to write reports/overfit.md")?;
     Ok(Some(path))
 }
 
@@ -316,7 +315,7 @@ pub(super) fn write_stress_markdown(
     }
 
     let path = plan.output_dir.join("reports").join("stress.md");
-    fs::write(&path, body).with_context(|| "failed to write reports/stress.md")?;
+    write_text_atomic(&path, body).with_context(|| "failed to write reports/stress.md")?;
     Ok(Some(path))
 }
 
@@ -354,7 +353,7 @@ pub(super) fn write_lockbox_markdown(
     }
 
     let path = plan.output_dir.join("reports").join("lockbox.md");
-    fs::write(&path, body).with_context(|| "failed to write reports/lockbox.md")?;
+    write_text_atomic(&path, body).with_context(|| "failed to write reports/lockbox.md")?;
     Ok(Some(path))
 }
 
@@ -455,7 +454,7 @@ pub(super) fn write_forward_summary_with_registry(
         }
     }
 
-    fs::write(plan.output_dir.join("reports").join("summary.md"), summary)
+    write_text_atomic(&plan.output_dir.join("reports").join("summary.md"), summary)
         .with_context(|| "failed to write reports/summary.md")
 }
 

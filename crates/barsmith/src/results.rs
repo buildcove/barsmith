@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::Path;
 
 use anyhow::Result;
@@ -13,6 +12,7 @@ use barsmith_core::storage::{
 use barsmith_target_kit::TargetRegistry;
 
 use crate::cli::ResultsArgs;
+use barsmith_core::artifact_io::write_text as write_text_atomic;
 
 pub fn run(args: ResultsArgs, registry: TargetRegistry) -> Result<()> {
     let export_formulas = args.export_formulas.clone();
@@ -123,16 +123,12 @@ fn print_result_row(rank: usize, row: &ResultRow) {
 }
 
 fn write_ranked_formulas(path: &Path, rows: &[ResultRow], query: &ResultQuery) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
     let mut text = String::new();
     write_formula_export_header(&mut text, query, rows.len());
     for (idx, row) in rows.iter().enumerate() {
         text.push_str(&format!("Rank {}: {}\n", idx + 1, row.combination));
     }
-    fs::write(path, text)?;
-    Ok(())
+    write_text_atomic(path, text)
 }
 
 fn write_formula_export_header(text: &mut String, query: &ResultQuery, exported_rows: usize) {

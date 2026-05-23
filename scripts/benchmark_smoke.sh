@@ -42,11 +42,25 @@ source "$ROOT/scripts/cargo_build_jobs.sh"
 source "$ROOT/scripts/path_safety.sh"
 barsmith_configure_cargo_build_jobs
 
+barsmith_assert_positive_integer "$SAMPLES" "BARSMITH_BENCH_SAMPLES"
+barsmith_assert_nonnegative_integer "$WARMUPS" "BARSMITH_BENCH_WARMUPS"
+barsmith_assert_positive_integer "$MAX_DEPTH" "BARSMITH_BENCH_MAX_DEPTH"
+barsmith_assert_positive_integer "$MIN_SAMPLES" "BARSMITH_BENCH_MIN_SAMPLES"
+barsmith_assert_positive_integer "$MAX_COMBOS" "BARSMITH_BENCH_MAX_COMBOS"
+barsmith_assert_positive_integer "$BATCH_SIZE" "BARSMITH_BENCH_BATCH_SIZE"
+barsmith_assert_positive_integer "$WORKERS" "BARSMITH_BENCH_WORKERS"
+barsmith_assert_known_value "$SUITE" "BARSMITH_BENCH_SUITE" \
+  smoke all combinator comb-eval comb-depth5 gpu-count-first target-generation \
+  bitset stats comb-cli results-cli strict-eval formula-eval select-validate \
+  selection-workflow
+barsmith_assert_known_value "$EVAL_DEVICE" "BARSMITH_EVAL_DEVICE" auto cpu gpu
+
 if [[ ! -f "$CSV" ]]; then
   echo "Benchmark CSV not found: $CSV" >&2
   exit 1
 fi
 
+barsmith_assert_repo_artifact_path "$REPORT" "benchmark smoke report"
 barsmith_clean_repo_scratch_dir "$OUT_DIR" "benchmark smoke work directory"
 mkdir -p "$(dirname "$OUT_DIR")"
 mkdir -p "$(dirname "$REPORT")"

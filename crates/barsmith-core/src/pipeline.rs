@@ -1,19 +1,22 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
-use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use tracing::{info, warn};
 
 use std::fs;
 
 use crate::batch_tuning::{BatchTimingSnapshot, BatchTuner};
-use crate::combinator::{FeaturePools, IndexCombinationBatcher, total_combinations};
+use crate::combinator::{
+    FeaturePools, IndexCombination, IndexCombinationBatcher, total_combinations,
+};
 use crate::config::{Config, EvalDevice, EvalProfileMode, PositionSizingMode, StatsDetail};
 use crate::data::ColumnarData;
 use crate::device::GpuCountFirstEngine;
@@ -218,6 +221,7 @@ fn bound_kind_for_operator(op: ComparisonOperator) -> Option<BoundKind> {
 /// ingested.
 enum StoreMsg {
     Ingest {
+        queued_at: Instant,
         combinations: Vec<String>,
         stats: Vec<StatSummary>,
         resume_offsets: Vec<u64>,
@@ -239,6 +243,48 @@ struct ProfiledEvaluatedCombination {
     local_idx: usize,
     stat: StatSummary,
     profile: stats::EvalProfileTotals,
+}
+
+const PRUNED_EVAL_CHUNK_SIZE: usize = 4_096;
+
+fn evaluate_pruned_batch<T, F>(
+    pool: &ThreadPool,
+    batch: &[IndexCombination],
+    prune_flags: &[u8],
+    evaluate_one: F,
+) -> Result<Vec<T>>
+where
+    T: Send,
+    F: Fn(usize, &[usize]) -> Result<T> + Sync,
+{
+    debug_assert_eq!(batch.len(), prune_flags.len());
+    let chunks = pool.install(|| {
+        batch
+            .par_chunks(PRUNED_EVAL_CHUNK_SIZE)
+            .zip(prune_flags.par_chunks(PRUNED_EVAL_CHUNK_SIZE))
+            .enumerate()
+            .map(|(chunk_idx, (combo_chunk, prune_chunk))| {
+                let chunk_start = chunk_idx * PRUNED_EVAL_CHUNK_SIZE;
+                let survivor_count = prune_chunk.iter().filter(|&&prune| prune == 0).count();
+                let mut out = Vec::with_capacity(survivor_count);
+                for (offset, (indices, &prune)) in
+                    combo_chunk.iter().zip(prune_chunk.iter()).enumerate()
+                {
+                    if prune == 0 {
+                        out.push(evaluate_one(chunk_start + offset, indices.as_slice())?);
+                    }
+                }
+                Ok(out)
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
+
+    let total_len = chunks.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(total_len);
+    for mut chunk in chunks {
+        out.append(&mut chunk);
+    }
+    Ok(out)
 }
 
 impl PermutationPipeline {
@@ -976,17 +1022,31 @@ impl PermutationPipeline {
                         for msg in rx {
                             match msg {
                                 StoreMsg::Ingest {
+                                    queued_at,
                                     combinations,
                                     stats,
                                     resume_offsets,
                                     enumerated_count,
                                 } => {
+                                    let queue_wait_ms =
+                                        (queued_at.elapsed().as_secs_f32() * 1000.0).round() as u64;
+                                    let writer_start = Instant::now();
                                     let parquet_path = store.ingest_with_enumerated_offsets(
                                         &combinations,
                                         &stats,
                                         &resume_offsets,
                                         enumerated_count,
                                     )?;
+                                    let writer_ingest_ms =
+                                        (writer_start.elapsed().as_secs_f32() * 1000.0).round()
+                                            as u64;
+                                    info!(
+                                        queued_results = %format_int(combinations.len() as u64),
+                                        enumerated_count = %format_int(enumerated_count as u64),
+                                        writer_queue_wait_ms = %format_int(queue_wait_ms),
+                                        writer_ingest_ms = %format_int(writer_ingest_ms),
+                                        "Writer batch persisted"
+                                    );
                                     if let Some(dest) = &s3_destination {
                                         let start = Instant::now();
                                         let mut uploaded = 0usize;
@@ -1079,6 +1139,8 @@ impl PermutationPipeline {
                 .context("Failed to build worker pool")?;
             let mut batch_buffer = Vec::with_capacity(effective_batch_size);
             let mut prune_flags: Vec<u8> = Vec::with_capacity(effective_batch_size);
+            let mut gpu_under_min: Vec<Option<StatSummary>> =
+                Vec::with_capacity(effective_batch_size);
 
             loop {
                 // Global enumeration cursor at the start of this batch,
@@ -1139,11 +1201,22 @@ impl PermutationPipeline {
                 // Structural pruning: reject combinations that contain more
                 // than one lower bound or more than one upper bound on the
                 // same base feature (e.g., adx>20 && adx>40).
+                let policy_skip_count = AtomicUsize::new(0);
                 if !batch.is_empty() {
                     let required_mask = required_feature_mask.as_deref();
+                    let track_policy_skips = !self.excluded_feature_meta.is_empty();
                     pool.install(|| {
                         prune_flags.par_iter_mut().zip(batch.par_iter()).for_each(
                             |(flag, indices)| {
+                                let respects_run_policy = if track_policy_skips {
+                                    let respects = self.combo_respects_run_policy(indices);
+                                    if !respects {
+                                        policy_skip_count.fetch_add(1, AtomicOrdering::Relaxed);
+                                    }
+                                    respects
+                                } else {
+                                    true
+                                };
                                 if *flag != 0 {
                                     return;
                                 }
@@ -1154,7 +1227,7 @@ impl PermutationPipeline {
                                         return;
                                     }
                                 }
-                                if !self.combo_respects_run_policy(indices) {
+                                if !respects_run_policy {
                                     *flag = 1;
                                     return;
                                 }
@@ -1168,21 +1241,14 @@ impl PermutationPipeline {
                 let struct_secs = struct_start.elapsed().as_secs_f32();
                 let filter_secs = subset_secs + struct_secs;
                 let batch_pruned = prune_flags.iter().filter(|&&v| v != 0).count();
-                let batch_policy_skipped = if self.excluded_feature_meta.is_empty() {
-                    0
-                } else {
-                    batch
-                        .iter()
-                        .filter(|indices| !self.combo_respects_run_policy(indices))
-                        .count()
-                };
+                let batch_policy_skipped = policy_skip_count.load(AtomicOrdering::Relaxed);
 
                 total_enumerated += enumerated_count as u64;
                 total_policy_skipped += batch_policy_skipped as u64;
                 // total_evaluated is updated after we know how many combinations
                 // we actually evaluated.
 
-                let mut gpu_under_min: Vec<Option<StatSummary>> = Vec::new();
+                gpu_under_min.clear();
                 let mut gpu_count_secs: f32 = 0.0;
                 if let Some(engine) = gpu_count_first.as_mut() {
                     let gpu_start = Instant::now();
@@ -1305,18 +1371,7 @@ impl PermutationPipeline {
                                 .collect::<Result<Vec<_>>>()
                         })?
                     } else {
-                        let mut compact = pool.install(|| {
-                            batch
-                                .par_iter()
-                                .zip(prune_flags.par_iter())
-                                .enumerate()
-                                .filter_map(|(idx, (indices, &prune))| {
-                                    (prune == 0).then(|| evaluate_one(idx, indices))
-                                })
-                                .collect::<Result<Vec<_>>>()
-                        })?;
-                        compact.sort_unstable_by_key(|item| item.local_idx);
-                        compact
+                        evaluate_pruned_batch(&pool, batch, &prune_flags, evaluate_one)?
                     };
                     (evaluated, None)
                 } else {
@@ -1376,18 +1431,7 @@ impl PermutationPipeline {
                                 .collect::<Result<Vec<_>>>()
                         })?
                     } else {
-                        let mut compact = pool.install(|| {
-                            batch
-                                .par_iter()
-                                .zip(prune_flags.par_iter())
-                                .enumerate()
-                                .filter_map(|(idx, (indices, &prune))| {
-                                    (prune == 0).then(|| evaluate_one(idx, indices))
-                                })
-                                .collect::<Result<Vec<_>>>()
-                        })?;
-                        compact.sort_unstable_by_key(|item| item.local_idx);
-                        compact
+                        evaluate_pruned_batch(&pool, batch, &prune_flags, evaluate_one)?
                     };
 
                     let mut evaluated = Vec::with_capacity(profiled.len());
@@ -1474,6 +1518,7 @@ impl PermutationPipeline {
 
                 let ingest_start = Instant::now();
                 tx.send(StoreMsg::Ingest {
+                    queued_at: Instant::now(),
                     combinations: store_combinations,
                     stats: store_stats,
                     resume_offsets: store_offsets,
@@ -2538,6 +2583,30 @@ mod tests {
     use crate::feature::{FeatureCategory, FeatureDescriptor};
     use std::path::PathBuf;
     use tempfile::tempdir;
+
+    #[test]
+    fn pruned_batch_evaluation_preserves_batch_order_without_sorting() -> Result<()> {
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(2)
+            .build()
+            .context("test worker pool")?;
+        let batch = vec![
+            IndexCombination::from_vec(vec![0]),
+            IndexCombination::from_vec(vec![1]),
+            IndexCombination::from_vec(vec![2]),
+            IndexCombination::from_vec(vec![3]),
+            IndexCombination::from_vec(vec![4]),
+            IndexCombination::from_vec(vec![5]),
+        ];
+        let prune_flags = vec![0, 1, 0, 0, 1, 0];
+
+        let evaluated = evaluate_pruned_batch(&pool, &batch, &prune_flags, |idx, indices| {
+            Ok((idx, indices[0]))
+        })?;
+
+        assert_eq!(evaluated, vec![(0, 0), (2, 2), (3, 3), (5, 5)]);
+        Ok(())
+    }
 
     fn dummy_config(target: &str, direction: Direction) -> Config {
         Config {

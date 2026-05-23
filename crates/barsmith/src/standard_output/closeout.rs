@@ -16,6 +16,7 @@ use super::checksums::{
 };
 use super::helpers::{
     format_config_direction, now_iso, path_for_json, relative_to, write_json_atomic,
+    write_text_atomic,
 };
 use super::records::{
     CommandRecord, ForwardManifest, ForwardRegistryRecord, ForwardTopResultRecord,
@@ -37,7 +38,7 @@ pub fn write_start_files(plan: &StandardOutputPlan) -> Result<()> {
         )
     })?;
 
-    fs::write(plan.output_dir.join("command.txt"), &plan.command_line)
+    write_text_atomic(&plan.output_dir.join("command.txt"), &plan.command_line)
         .with_context(|| "failed to write command.txt")?;
 
     let command_record = CommandRecord {
@@ -572,7 +573,7 @@ fn write_summary(
         top_total_r,
     );
 
-    fs::write(plan.output_dir.join("reports").join("summary.md"), summary)
+    write_text_atomic(&plan.output_dir.join("reports").join("summary.md"), summary)
         .with_context(|| "failed to write reports/summary.md")
 }
 

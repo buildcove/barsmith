@@ -1,14 +1,16 @@
-use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::time::SystemTime;
 
-use anyhow::{Context, Result};
 use barsmith_core::config::Direction;
 use chrono::{DateTime, Utc};
-use serde::{Serialize, Serializer};
+use serde::Serializer;
 
 use crate::cli::DirectionValue;
+
+pub(super) use barsmith_core::artifact_io::{
+    write_json_pretty as write_json_atomic, write_text as write_text_atomic,
+};
 
 #[derive(Debug, Clone)]
 pub(super) struct GitStatusSnapshot {
@@ -24,18 +26,6 @@ pub(super) fn optional_metric(value: Option<f64>) -> String {
 
 pub(super) fn relative_to(base: &Path, path: &Path) -> Option<String> {
     path.strip_prefix(base).ok().map(path_for_json)
-}
-
-pub(super) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    let tmp_path = path.with_extension("json.tmp");
-    let bytes = serde_json::to_vec_pretty(value)?;
-    fs::write(&tmp_path, bytes)
-        .with_context(|| format!("failed to write {}", tmp_path.display()))?;
-    fs::rename(&tmp_path, path).with_context(|| format!("failed to replace {}", path.display()))
 }
 
 pub(super) fn dataset_id_from_csv(path: &Path) -> String {

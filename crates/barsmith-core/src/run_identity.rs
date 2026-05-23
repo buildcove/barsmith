@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use tracing::info;
 
 use crate::config::{Config, Direction};
+use crate::protocol::write_json_pretty;
 
 pub(crate) const RUN_MANIFEST_FILE: &str = "run_manifest.json";
 const RUN_MANIFEST_SCHEMA_VERSION: u32 = 1;
@@ -198,13 +199,7 @@ fn run_identity_is_semantically_compatible(
 }
 
 fn write_run_manifest(path: &Path, manifest: &RunManifest) -> Result<()> {
-    let temp_path = path.with_extension("json.tmp");
-    let payload = serde_json::to_vec_pretty(manifest)?;
-    fs::write(&temp_path, payload)
-        .with_context(|| format!("Unable to write {}", temp_path.display()))?;
-    fs::rename(&temp_path, path)
-        .with_context(|| format!("Unable to replace {}", path.display()))?;
-    Ok(())
+    write_json_pretty(path, manifest)
 }
 
 fn format_direction(direction: Direction) -> String {

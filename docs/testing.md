@@ -26,6 +26,10 @@ candidates because it exercises:
 cargo install --git file://... -p barsmith-example --locked
 ```
 
+The install smoke preflights source mode and package name before cleaning the
+install root. Accepted source modes are `git` and `path`; accepted packages are
+`barsmith`, `barsmith-bench`, and `barsmith-example`.
+
 ## Focused Commands
 
 ```bash
@@ -34,6 +38,12 @@ cargo test -p barsmith-target-kit --tests
 cargo test -p barsmith-example --test cli_smoke
 cargo test -p barsmith --test registry_schema
 ```
+
+The shell gates that invoke Cargo source the shared build-job helper. Set
+`BARSMITH_CARGO_BUILD_JOBS=all` to use every compile job, `0` for Cargo's
+default, or a positive integer for a fixed compile cap. Invalid values fail
+before Cargo starts so test evidence is not mixed with malformed build
+configuration.
 
 Performance:
 
