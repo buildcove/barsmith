@@ -2,16 +2,25 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-INSTALL_ROOT="${BARSMITH_INSTALL_SMOKE_ROOT:-$ROOT/target/install-smoke}"
+INSTALL_ROOT="${BARSMITH_INSTALL_SMOKE_ROOT:-target/install-smoke}"
 SOURCE="${BARSMITH_INSTALL_SMOKE_SOURCE:-git}"
 PACKAGE="${BARSMITH_INSTALL_SMOKE_PACKAGE:-barsmith-example}"
 
-rm -rf "$INSTALL_ROOT"
+cd "$ROOT"
+# shellcheck source=scripts/cargo_build_jobs.sh
+source "$ROOT/scripts/cargo_build_jobs.sh"
+# shellcheck source=scripts/path_safety.sh
+source "$ROOT/scripts/path_safety.sh"
+
+barsmith_configure_cargo_build_jobs
+barsmith_assert_known_value "$SOURCE" "BARSMITH_INSTALL_SMOKE_SOURCE" git path
+barsmith_assert_known_value "$PACKAGE" "BARSMITH_INSTALL_SMOKE_PACKAGE" barsmith barsmith-bench barsmith-example
+barsmith_clean_repo_scratch_dir "$INSTALL_ROOT" "install smoke root"
 mkdir -p "$INSTALL_ROOT"
 
 case "$SOURCE" in
   git)
-    cargo install \
+    barsmith_cargo_with_build_jobs install \
       --git "file://$ROOT" \
       -p "$PACKAGE" \
       --locked \
@@ -19,15 +28,11 @@ case "$SOURCE" in
       --force
     ;;
   path)
-    cargo install \
-      --path "$ROOT/$(if [[ "$PACKAGE" == "barsmith-example" ]]; then echo "example/crates/barsmith-example"; else echo "crates/$PACKAGE"; fi)" \
+    barsmith_cargo_with_build_jobs install \
+      --path "$(if [[ "$PACKAGE" == "barsmith-example" ]]; then echo "example/crates/barsmith-example"; else echo "crates/$PACKAGE"; fi)" \
       --locked \
       --root "$INSTALL_ROOT" \
       --force
-    ;;
-  *)
-    echo "Unsupported BARSMITH_INSTALL_SMOKE_SOURCE=$SOURCE. Use git or path." >&2
-    exit 1
     ;;
 esac
 

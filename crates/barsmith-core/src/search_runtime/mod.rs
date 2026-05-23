@@ -5,4 +5,4 @@ mod catalog;
 mod mask;
 
 pub use catalog::{RuntimePredicate, SearchCatalog};
-pub use mask::{RuntimeBitsetMask, RuntimeMaskSet};
+pub use mask::{RuntimeBitsetMask, RuntimeIntersectionCount, RuntimeMaskSet};

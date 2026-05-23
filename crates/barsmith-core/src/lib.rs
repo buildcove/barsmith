@@ -10,6 +10,7 @@
 //! Keep strategy-specific preparation outside this crate. Wrapper target crates
 //! own indicators, feature blocks, target metadata, and feature policy.
 
+pub mod artifact_io;
 pub mod asset;
 pub mod backtest;
 mod batch_tuning;

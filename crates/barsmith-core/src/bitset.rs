@@ -305,13 +305,17 @@ pub(crate) struct ControlledScan {
     pub(crate) completed: bool,
 }
 
-pub(crate) fn scan_bitsets_scalar_dyn_gated_until(
+#[inline(always)]
+pub(crate) fn scan_bitsets_scalar_dyn_gated_until<H>(
     combo_bitsets: &[&BitsetMask],
     max_len: usize,
     gate_eligible: Option<&BitsetMask>,
     gate_finite: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     if gate_finite.is_none() {
         return scan_bitsets_scalar_precombined_gated_until(
             combo_bitsets,
@@ -325,12 +329,16 @@ pub(crate) fn scan_bitsets_scalar_dyn_gated_until(
     scan_bitsets_scalar_precombined_gated_until(combo_bitsets, max_len, gate.as_ref(), on_hit)
 }
 
-fn scan_bitsets_scalar_precombined_gated_until(
+#[inline(always)]
+fn scan_bitsets_scalar_precombined_gated_until<H>(
     combo_bitsets: &[&BitsetMask],
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     if combo_bitsets.is_empty() || max_len == 0 {
         return ControlledScan {
             mask_hits: 0,
@@ -360,12 +368,16 @@ fn scan_bitsets_scalar_precombined_gated_until(
     }
 }
 
-fn scan_bitsets_one_gated_until(
+#[inline(always)]
+fn scan_bitsets_one_gated_until<H>(
     first: &BitsetMask,
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     scan_words_gated_until(
         max_len,
         first.words.len(),
@@ -375,13 +387,17 @@ fn scan_bitsets_one_gated_until(
     )
 }
 
-fn scan_bitsets_two_gated_until(
+#[inline(always)]
+fn scan_bitsets_two_gated_until<H>(
     first: &BitsetMask,
     second: &BitsetMask,
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     let words_len = first.words.len().min(second.words.len());
     scan_words_gated_until(
         max_len,
@@ -392,14 +408,18 @@ fn scan_bitsets_two_gated_until(
     )
 }
 
-fn scan_bitsets_three_gated_until(
+#[inline(always)]
+fn scan_bitsets_three_gated_until<H>(
     first: &BitsetMask,
     second: &BitsetMask,
     third: &BitsetMask,
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     let words_len = first
         .words
         .len()
@@ -414,12 +434,16 @@ fn scan_bitsets_three_gated_until(
     )
 }
 
-fn scan_bitsets_fixed_gated_until<const N: usize>(
+#[inline(always)]
+fn scan_bitsets_fixed_gated_until<const N: usize, H>(
     masks: [&BitsetMask; N],
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     let words_len = common_words_len(&masks, max_len);
     scan_words_gated_until(
         max_len,
@@ -436,12 +460,16 @@ fn scan_bitsets_fixed_gated_until<const N: usize>(
     )
 }
 
-fn scan_bitsets_many_gated_until(
+#[inline(always)]
+fn scan_bitsets_many_gated_until<H>(
     combo_bitsets: &[&BitsetMask],
     max_len: usize,
     gate: Option<&BitsetMask>,
-    on_hit: &mut dyn FnMut(usize) -> bool,
-) -> ControlledScan {
+    on_hit: &mut H,
+) -> ControlledScan
+where
+    H: FnMut(usize) -> bool,
+{
     let words_len = combo_bitsets
         .iter()
         .map(|bitset| bitset.words.len())
@@ -891,15 +919,17 @@ where
     scan_total
 }
 
-fn scan_words_gated_until<C>(
+#[inline(always)]
+fn scan_words_gated_until<C, H>(
     max_len: usize,
     words_len: usize,
     gate: Option<&BitsetMask>,
     mut combine_word: C,
-    on_hit: &mut dyn FnMut(usize) -> bool,
+    on_hit: &mut H,
 ) -> ControlledScan
 where
     C: FnMut(usize) -> u64,
+    H: FnMut(usize) -> bool,
 {
     if words_len == 0 {
         return ControlledScan {
@@ -1489,56 +1519,6 @@ unsafe fn scan_bitsets_neon_fixed_precomputed_gate<const N: usize>(
     scan_total
 }
 
-#[inline]
-#[cfg(all(target_arch = "aarch64", feature = "simd-eval"))]
-fn scan_bitsets_three_precomputed_gate(
-    first: &BitsetMask,
-    second: &BitsetMask,
-    third: &BitsetMask,
-    max_len: usize,
-    gate: &BitsetMask,
-    on_hit: &mut dyn FnMut(usize),
-) -> usize {
-    if max_len == 0 {
-        return 0;
-    }
-
-    let max_words_len = max_len.div_ceil(64);
-    let words_len = first
-        .words
-        .len()
-        .min(second.words.len())
-        .min(third.words.len())
-        .min(max_words_len);
-    let rem = max_len % 64;
-    let last_mask = if rem == 0 {
-        u64::MAX
-    } else {
-        (1u64 << rem) - 1
-    };
-    let gate_words = gate.words.as_slice();
-    let mut scan_total = 0usize;
-
-    for (word_index, gate_word) in gate_words.iter().take(words_len).enumerate() {
-        let mut combined =
-            first.words[word_index] & second.words[word_index] & third.words[word_index];
-        if word_index + 1 == max_words_len {
-            combined &= last_mask;
-        }
-
-        scan_total += combined.count_ones() as usize;
-        let mut w = combined & *gate_word;
-        while w != 0 {
-            let tz = w.trailing_zeros() as usize;
-            let idx = word_index * 64 + tz;
-            w &= w - 1;
-            on_hit(idx);
-        }
-    }
-
-    scan_total
-}
-
 #[cfg(all(target_arch = "aarch64", feature = "simd-eval"))]
 #[allow(dead_code)]
 pub(crate) fn scan_bitsets_simd_dyn(
@@ -1593,9 +1573,12 @@ pub(crate) fn scan_bitsets_simd_dyn_gated(
                         gate,
                         on_hit,
                     ),
-                    [one, two, three] => {
-                        scan_bitsets_three_precomputed_gate(one, two, three, max_len, gate, on_hit)
-                    }
+                    [one, two, three] => scan_bitsets_neon_fixed_precomputed_gate(
+                        [*one, *two, *three],
+                        max_len,
+                        gate,
+                        on_hit,
+                    ),
                     [one, two, three, four] => scan_bitsets_neon_fixed_precomputed_gate(
                         [*one, *two, *three, *four],
                         max_len,
@@ -1740,6 +1723,75 @@ mod tests {
 
         assert_eq!(combined_total, separate_total);
         assert_eq!(combined_hits, separate_hits);
+    }
+
+    #[cfg(feature = "simd-eval")]
+    #[test]
+    fn simd_gated_scans_match_scalar_for_fixed_and_generic_depths() {
+        let masks = (0..6)
+            .map(|mask_idx| {
+                BitsetMask::from_bools(
+                    &(0..137)
+                        .map(|row| (row + mask_idx * 3) % (mask_idx + 2) != 0)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let eligible = BitsetMask::from_bools(&(0..95).map(|row| row % 3 != 1).collect::<Vec<_>>());
+        let finite = BitsetMask::from_bools(&(0..137).map(|row| row % 5 != 2).collect::<Vec<_>>());
+        let precomputed_gate = BitsetMask::from_eval_gates(137, Some(&eligible), Some(&finite))
+            .expect("expected a combined gate");
+
+        for depth in 1..=6 {
+            let selected = masks[..depth].iter().collect::<Vec<_>>();
+
+            let mut scalar_hits = Vec::new();
+            let scalar_total = scan_bitsets_scalar_dyn_gated(
+                &selected,
+                137,
+                Some(&eligible),
+                Some(&finite),
+                &mut |idx| scalar_hits.push(idx),
+            );
+
+            let mut simd_hits = Vec::new();
+            let simd_total = scan_bitsets_simd_dyn_gated(
+                &selected,
+                137,
+                Some(&eligible),
+                Some(&finite),
+                &mut |idx| simd_hits.push(idx),
+            );
+
+            assert_eq!(simd_total, scalar_total, "separate gate depth {depth}");
+            assert_eq!(simd_hits, scalar_hits, "separate gate depth {depth}");
+
+            let mut scalar_precomputed_hits = Vec::new();
+            let scalar_precomputed_total = scan_bitsets_scalar_precombined_gated(
+                &selected,
+                137,
+                Some(&precomputed_gate),
+                &mut |idx| scalar_precomputed_hits.push(idx),
+            );
+
+            let mut simd_precomputed_hits = Vec::new();
+            let simd_precomputed_total = scan_bitsets_simd_dyn_gated(
+                &selected,
+                137,
+                Some(&precomputed_gate),
+                None,
+                &mut |idx| simd_precomputed_hits.push(idx),
+            );
+
+            assert_eq!(
+                simd_precomputed_total, scalar_precomputed_total,
+                "precomputed gate depth {depth}"
+            );
+            assert_eq!(
+                simd_precomputed_hits, scalar_precomputed_hits,
+                "precomputed gate depth {depth}"
+            );
+        }
     }
 
     #[test]

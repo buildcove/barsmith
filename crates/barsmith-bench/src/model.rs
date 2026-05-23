@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const BENCH_REPORT_SCHEMA_VERSION: u32 = 1;
-pub const BENCH_COMPARISON_SCHEMA_VERSION: u32 = 2;
+pub const BENCH_COMPARISON_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -54,6 +54,7 @@ impl std::fmt::Display for ComparisonReportStatus {
 pub enum ComparisonStatus {
     Pass,
     Regression,
+    WorkloadMismatch,
     ReviewRequired,
     MissingBaseline,
     MissingCandidate,
@@ -63,7 +64,10 @@ impl ComparisonStatus {
     pub fn is_blocking(self) -> bool {
         matches!(
             self,
-            Self::Regression | Self::MissingBaseline | Self::MissingCandidate
+            Self::Regression
+                | Self::WorkloadMismatch
+                | Self::MissingBaseline
+                | Self::MissingCandidate
         )
     }
 
@@ -77,6 +81,7 @@ impl std::fmt::Display for ComparisonStatus {
         match self {
             Self::Pass => formatter.write_str("pass"),
             Self::Regression => formatter.write_str("regression"),
+            Self::WorkloadMismatch => formatter.write_str("workload-mismatch"),
             Self::ReviewRequired => formatter.write_str("review-required"),
             Self::MissingBaseline => formatter.write_str("missing-baseline"),
             Self::MissingCandidate => formatter.write_str("missing-candidate"),
@@ -90,6 +95,8 @@ pub struct BenchmarkReport {
     pub generated_at: String,
     pub environment: BenchmarkEnvironment,
     pub profile: CargoProfile,
+    #[serde(default)]
+    pub workload: BenchmarkWorkloadIdentity,
     pub benchmarks: Vec<BenchmarkResult>,
     pub warnings: Vec<String>,
 }
@@ -112,6 +119,29 @@ pub struct CargoProfile {
     pub rustflags: Option<String>,
     pub cargo_target_dir: Option<String>,
     pub features: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BenchmarkWorkloadIdentity {
+    pub command_line: Vec<String>,
+    pub suite: String,
+    pub fixture_csv: String,
+    pub fixture_csv_size_bytes: Option<u64>,
+    pub fixture_csv_sha256: Option<String>,
+    pub work_dir: String,
+    pub max_depth: usize,
+    pub min_samples: usize,
+    pub max_combos: usize,
+    pub batch_size: usize,
+    pub workers: usize,
+    pub eval_device: String,
+    pub runtime_env: Vec<BenchmarkEnvVar>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BenchmarkEnvVar {
+    pub name: String,
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +177,10 @@ pub struct BenchmarkComparisonReport {
     pub candidate: String,
     pub median_budget_pct: f64,
     pub p95_budget_pct: f64,
+    #[serde(default)]
+    pub workload_identity_match: Option<bool>,
+    #[serde(default)]
+    pub workload_identity_notes: Vec<String>,
     pub status: ComparisonReportStatus,
     pub results: Vec<BenchmarkComparison>,
 }
@@ -156,6 +190,8 @@ pub struct BenchmarkComparison {
     pub suite: String,
     pub name: String,
     pub regression_policy: RegressionPolicy,
+    #[serde(default)]
+    pub notes: Vec<String>,
     pub baseline_median_ms: Option<f64>,
     pub candidate_median_ms: Option<f64>,
     pub median_delta_pct: Option<f64>,

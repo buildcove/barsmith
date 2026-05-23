@@ -30,6 +30,10 @@ use crate::target_semantics::{
     inferred_stop_distance_column_with_registry, normalize_target,
     reject_ambiguous_direction_label_with_registry,
 };
+use barsmith_core::artifact_io::{
+    ParentDirSync, write_csv as write_csv_file_atomic, write_json_pretty as write_json_atomic,
+    write_text as write_text_atomic,
+};
 use barsmith_target_kit::TargetRegistry;
 
 pub struct EvalRunResult {
@@ -827,41 +831,40 @@ struct FormulaCsvRow<'a> {
 }
 
 fn write_formula_results_csv(path: &Path, report: &FormulaEvaluationReport) -> Result<()> {
-    ensure_parent(path)?;
-    let mut writer = csv::Writer::from_path(path)?;
-    for (window, results) in [
-        (report.pre.label.as_str(), report.pre.results.as_slice()),
-        (report.post.label.as_str(), report.post.results.as_slice()),
-    ] {
-        for result in results {
-            writer.serialize(FormulaCsvRow {
-                window,
-                rank: result.display_rank,
-                previous_rank: result.previous_rank,
-                source_rank: result.source_rank,
-                formula: &result.formula,
-                mask_hits: result.mask_hits,
-                trades: result.trades,
-                win_rate: result.stats.win_rate,
-                label_hit_rate: result.stats.label_hit_rate,
-                expectancy: result.stats.expectancy,
-                total_return: result.stats.total_return,
-                max_drawdown: result.stats.max_drawdown,
-                profit_factor: result.stats.profit_factor,
-                calmar_ratio: result.stats.calmar_ratio,
-                final_capital: result.stats.final_capital,
-                total_return_pct: result.stats.total_return_pct,
-                cagr_pct: result.stats.cagr_pct,
-                max_drawdown_pct_equity: result.stats.max_drawdown_pct_equity,
-                calmar_equity: result.stats.calmar_equity,
-                sharpe_equity: result.stats.sharpe_equity,
-                sortino_equity: result.stats.sortino_equity,
-                frs: result.frs.map(|frs| frs.frs),
-            })?;
+    write_csv_atomic(path, csv::WriterBuilder::new(), |writer| {
+        for (window, results) in [
+            (report.pre.label.as_str(), report.pre.results.as_slice()),
+            (report.post.label.as_str(), report.post.results.as_slice()),
+        ] {
+            for result in results {
+                writer.serialize(FormulaCsvRow {
+                    window,
+                    rank: result.display_rank,
+                    previous_rank: result.previous_rank,
+                    source_rank: result.source_rank,
+                    formula: &result.formula,
+                    mask_hits: result.mask_hits,
+                    trades: result.trades,
+                    win_rate: result.stats.win_rate,
+                    label_hit_rate: result.stats.label_hit_rate,
+                    expectancy: result.stats.expectancy,
+                    total_return: result.stats.total_return,
+                    max_drawdown: result.stats.max_drawdown,
+                    profit_factor: result.stats.profit_factor,
+                    calmar_ratio: result.stats.calmar_ratio,
+                    final_capital: result.stats.final_capital,
+                    total_return_pct: result.stats.total_return_pct,
+                    cagr_pct: result.stats.cagr_pct,
+                    max_drawdown_pct_equity: result.stats.max_drawdown_pct_equity,
+                    calmar_equity: result.stats.calmar_equity,
+                    sharpe_equity: result.stats.sharpe_equity,
+                    sortino_equity: result.stats.sortino_equity,
+                    frs: result.frs.map(|frs| frs.frs),
+                })?;
+            }
         }
-    }
-    writer.flush()?;
-    Ok(())
+        Ok(())
+    })
 }
 
 #[derive(Serialize)]
@@ -880,36 +883,35 @@ struct FrsCsvRow<'a> {
 }
 
 fn write_frs_summary_csv(path: &Path, report: &FormulaEvaluationReport) -> Result<()> {
-    ensure_parent(path)?;
-    let mut writer = csv::Writer::from_path(path)?;
-    for row in &report.frs_rows {
-        let ForwardRobustnessComponents {
-            frs,
-            k,
-            p,
-            c,
-            tail_penalty,
-            stability,
-            n_med,
-            trade_score,
-            ..
-        } = row.components;
-        writer.serialize(FrsCsvRow {
-            scope: &row.scope,
-            source_rank: row.source_rank,
-            formula: &row.formula,
-            frs,
-            k,
-            p,
-            c,
-            tail_penalty,
-            stability,
-            n_med,
-            trade_score,
-        })?;
-    }
-    writer.flush()?;
-    Ok(())
+    write_csv_atomic(path, csv::WriterBuilder::new(), |writer| {
+        for row in &report.frs_rows {
+            let ForwardRobustnessComponents {
+                frs,
+                k,
+                p,
+                c,
+                tail_penalty,
+                stability,
+                n_med,
+                trade_score,
+                ..
+            } = row.components;
+            writer.serialize(FrsCsvRow {
+                scope: &row.scope,
+                source_rank: row.source_rank,
+                formula: &row.formula,
+                frs,
+                k,
+                p,
+                c,
+                tail_penalty,
+                stability,
+                n_med,
+                trade_score,
+            })?;
+        }
+        Ok(())
+    })
 }
 
 #[derive(Serialize)]
@@ -955,13 +957,12 @@ struct SelectionDecisionCsvRow<'a> {
 }
 
 fn write_selection_decisions_csv(path: &Path, selection: &SelectionReport) -> Result<()> {
-    ensure_parent(path)?;
-    let mut writer = csv::Writer::from_path(path)?;
-    for decision in &selection.decisions {
-        writer.serialize(selection_decision_csv_row(decision))?;
-    }
-    writer.flush()?;
-    Ok(())
+    write_csv_atomic(path, csv::WriterBuilder::new(), |writer| {
+        for decision in &selection.decisions {
+            writer.serialize(selection_decision_csv_row(decision))?;
+        }
+        Ok(())
+    })
 }
 
 fn selection_decision_csv_row(decision: &SelectionDecision) -> SelectionDecisionCsvRow<'_> {
@@ -1015,12 +1016,11 @@ fn selection_decision_csv_row(decision: &SelectionDecision) -> SelectionDecision
 }
 
 fn write_selected_formulas(path: &Path, selection: &SelectionReport) -> Result<()> {
-    ensure_parent(path)?;
     let text = match &selection.selected {
         Some(selected) => format!("Rank {}: {}\n", selected.source_rank, selected.formula),
         None => "# No formula passed the configured selection gates.\n".to_string(),
     };
-    fs::write(path, text).with_context(|| format!("failed to write {}", path.display()))
+    write_text_atomic(path, text).with_context(|| format!("failed to write {}", path.display()))
 }
 
 #[derive(Serialize)]
@@ -1042,50 +1042,44 @@ fn write_overfit_decisions_csv(
     path: &Path,
     overfit: &barsmith_core::overfit::OverfitReport,
 ) -> Result<()> {
-    ensure_parent(path)?;
-    let mut writer = csv::Writer::from_path(path)?;
-    for row in &overfit.decisions {
-        writer.serialize(OverfitDecisionCsvRow {
-            split_index: row.split_index,
-            train_blocks: row.train_blocks.join("|"),
-            test_blocks: row.test_blocks.join("|"),
-            selected_formula: &row.selected_formula,
-            train_metric: row.train_metric,
-            test_metric: row.test_metric,
-            test_rank: row.test_rank,
-            candidate_count: row.candidate_count,
-            test_percentile: row.test_percentile,
-            logit: row.logit,
-            overfit: row.overfit,
-        })?;
-    }
-    writer.flush()?;
-    Ok(())
+    write_csv_atomic(path, csv::WriterBuilder::new(), |writer| {
+        for row in &overfit.decisions {
+            writer.serialize(OverfitDecisionCsvRow {
+                split_index: row.split_index,
+                train_blocks: row.train_blocks.join("|"),
+                test_blocks: row.test_blocks.join("|"),
+                selected_formula: &row.selected_formula,
+                train_metric: row.train_metric,
+                test_metric: row.test_metric,
+                test_rank: row.test_rank,
+                candidate_count: row.candidate_count,
+                test_percentile: row.test_percentile,
+                logit: row.logit,
+                overfit: row.overfit,
+            })?;
+        }
+        Ok(())
+    })
 }
 
 fn write_csv<T: Serialize>(path: &Path, rows: &[T]) -> Result<()> {
-    ensure_parent(path)?;
-    let mut writer = csv::Writer::from_path(path)?;
-    for row in rows {
-        writer.serialize(row)?;
-    }
-    writer.flush()?;
-    Ok(())
+    write_csv_atomic(path, csv::WriterBuilder::new(), |writer| {
+        for row in rows {
+            writer.serialize(row)?;
+        }
+        Ok(())
+    })
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    ensure_parent(path)?;
-    let file = fs::File::create(path)?;
-    serde_json::to_writer_pretty(file, value)?;
-    Ok(())
+    write_json_atomic(path, value)
 }
 
-fn ensure_parent(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    Ok(())
+fn write_csv_atomic<F>(path: &Path, builder: csv::WriterBuilder, write_records: F) -> Result<()>
+where
+    F: FnOnce(&mut csv::Writer<std::fs::File>) -> Result<()>,
+{
+    write_csv_file_atomic(path, builder, write_records, ParentDirSync::Sync)
 }
 
 fn f2(value: f64) -> String {

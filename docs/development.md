@@ -15,10 +15,24 @@ scripts/golden_smoke.sh
 scripts/performance_gate.sh
 ```
 
-Release gates use the same optimized release profile as production runs. On
+Release and performance gates use the same optimized release profile as
+production runs. Test, hygiene, install-smoke, and performance scripts that
+invoke Cargo share the same build-job preflight, so malformed
+`BARSMITH_CARGO_BUILD_JOBS` values fail before Cargo starts. On
 memory-constrained laptops the scripts may cap Cargo build jobs while leaving
 runtime parallelism untouched. Override with `BARSMITH_CARGO_BUILD_JOBS=all`
-only when the release build is stable on that machine.
+only when the build is stable on that machine, or use a positive integer for a
+fixed cap. Accepted values are a positive integer, `0`, or `all`. Benchmark,
+protocol, standard-output, formula-evaluation, result-export, prepared-dataset,
+and subset-pruning cache artifacts are written to create-new same-directory
+temporary files, synced, replaced with a platform-native rename, and followed
+by a parent directory sync. On supported Linux/macOS filesystems this keeps
+partial JSON, Markdown, CSV, text, checksum, prepared CSV, and cache files out
+of future comparison inputs. High-throughput cumulative Parquet batches use the
+same create-new temp-file, file-sync, and rename discipline but intentionally
+skip a per-batch parent directory sync to avoid adding filesystem latency to
+the comb ingest path. Use `barsmith_core::artifact_io` for new public writers
+instead of copying the temp-file protocol.
 
 For device-sensitive comb work, run a CPU reference gate plus the direct GPU
 count-first gate on Apple Silicon. The direct GPU suite is the hard signal for
@@ -40,7 +54,10 @@ For install validation:
 BARSMITH_INSTALL_SMOKE_SOURCE=path scripts/install_smoke_git.sh
 ```
 
-Use the default `git` source mode on committed release candidates.
+Use the default `git` source mode on committed release candidates. The install
+smoke only accepts `git` or `path` source modes and known installable packages
+(`barsmith`, `barsmith-bench`, or `barsmith-example`) before it cleans the
+install smoke root.
 
 ## Code Style
 

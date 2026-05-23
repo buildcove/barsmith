@@ -458,12 +458,7 @@ pub fn load_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
 }
 
 pub fn write_json_pretty<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    let bytes = serde_json::to_vec_pretty(value)?;
-    fs::write(path, bytes).with_context(|| format!("failed to write {}", path.display()))
+    crate::artifact_io::write_json_pretty(path, value)
 }
 
 pub fn sha256_file(path: &Path) -> Result<String> {
@@ -559,6 +554,29 @@ mod tests {
         let mut manifest = manifest(source_end);
         manifest.protocol_sha256 = Some(protocol.hash().unwrap());
         manifest
+    }
+
+    #[test]
+    fn write_json_pretty_replaces_existing_file_without_leftovers() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let output = dir.path().join("research_protocol.json");
+
+        write_json_pretty(&output, &serde_json::json!({"value": "old"}))?;
+        write_json_pretty(&output, &serde_json::json!({"value": "new"}))?;
+
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&output)?)?;
+        assert_eq!(json["value"], "new");
+        let leftovers = fs::read_dir(dir.path())?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".research_protocol.json.tmp-")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+        Ok(())
     }
 
     #[test]

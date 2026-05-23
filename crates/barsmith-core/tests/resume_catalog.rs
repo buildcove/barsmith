@@ -255,6 +255,48 @@ fn stored_rows_keep_true_enumerated_offsets() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn next_batch_index_skips_existing_part_holes() -> Result<()> {
+    let temp_dir = tempdir()?;
+    let csv_path = temp_dir.path().join("data.csv");
+    let output_dir = temp_dir.path().join("out_part_holes");
+    fs::write(&csv_path, "timestamp,open\n2024-01-01T00:00:00Z,1\n")?;
+
+    let cfg = base_config(&csv_path, &output_dir);
+    let (mut store, _) = CumulativeStore::new(&cfg)?;
+    for (idx, name) in ["alpha", "beta", "gamma"].iter().enumerate() {
+        let combos = vec![make_combo(name)];
+        let stats = vec![summary(100)];
+        store.ingest_with_enumerated(&combos, &stats, combos.len(), idx as u64)?;
+    }
+    store.flush()?;
+    drop(store);
+
+    let results_dir = output_dir.join("results_parquet");
+    let part_1 = results_dir.join("part-0000000000000001.parquet");
+    let part_2 = results_dir.join("part-0000000000000002.parquet");
+    assert!(part_2.exists(), "precondition: part 2 should exist");
+    fs::remove_file(&part_1)?;
+
+    let (mut store2, _) = CumulativeStore::new(&cfg)?;
+    let combos = vec![make_combo("delta")];
+    let stats = vec![summary(100)];
+    store2.ingest_with_enumerated(&combos, &stats, combos.len(), 3)?;
+    store2.flush()?;
+    drop(store2);
+
+    assert!(
+        part_2.exists(),
+        "existing highest part must not be replaced after a lower-index hole"
+    );
+    assert!(
+        results_dir.join("part-0000000000000003.parquet").exists(),
+        "next batch should use max existing part index plus one"
+    );
+
+    Ok(())
+}
+
 /// Changing runtime knobs like `batch_size` should not affect the run identity
 /// used for resume metadata. This test verifies that a second run with a
 /// different batch size still picks up the previously processed index rather

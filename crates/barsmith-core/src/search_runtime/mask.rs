@@ -63,6 +63,18 @@ pub struct RuntimeMaskSet {
     row_count: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RuntimeIntersectionCount {
+    /// Count observed before the gate decision was known.
+    ///
+    /// This is exact for full scans, but early-exit helpers may return a
+    /// threshold count or a safe upper bound when that is enough to decide
+    /// whether the support floor passed. Callers should use `reached_min` for
+    /// gating and only treat `count` as exact when they chose a full-count API.
+    pub count: usize,
+    pub reached_min: bool,
+}
+
 impl RuntimeMaskSet {
     pub fn new(masks: Vec<RuntimeBitsetMask>, row_count: usize) -> anyhow::Result<Self> {
         for (idx, mask) in masks.iter().enumerate() {
@@ -88,11 +100,39 @@ impl RuntimeMaskSet {
         self.intersection_count_for_indexes(combo.as_slice())
     }
 
+    pub fn intersection_count_until_min(
+        &self,
+        combo: &IndexCombination,
+        min_count: usize,
+    ) -> RuntimeIntersectionCount {
+        self.intersection_count_until_min_for_indexes(combo.as_slice(), min_count)
+    }
+
     pub fn intersection_count_for_indexes(&self, indexes: &[usize]) -> usize {
         if indexes.is_empty() || self.row_count == 0 {
             return 0;
         }
         self.scan_indexes(indexes, None)
+    }
+
+    pub fn intersection_count_until_min_for_indexes(
+        &self,
+        indexes: &[usize],
+        min_count: usize,
+    ) -> RuntimeIntersectionCount {
+        if min_count == 0 {
+            return RuntimeIntersectionCount {
+                count: 0,
+                reached_min: true,
+            };
+        }
+        if indexes.is_empty() || self.row_count == 0 {
+            return RuntimeIntersectionCount {
+                count: 0,
+                reached_min: false,
+            };
+        }
+        self.scan_indexes_until_min(indexes, min_count)
     }
 
     pub fn intersection_indices(
@@ -115,21 +155,96 @@ impl RuntimeMaskSet {
         self.scan_indexes(indexes, Some(scratch))
     }
 
-    fn scan_indexes(&self, indexes: &[usize], mut hits: Option<&mut Vec<usize>>) -> usize {
-        let mut masks = SmallVec::<[&RuntimeBitsetMask; 8]>::new();
-        for idx in indexes {
-            let Some(mask) = self.masks.get(*idx) else {
-                return 0;
-            };
-            masks.push(mask);
-        }
-        masks.sort_by_key(|mask| mask.support());
+    pub fn intersection_indices_if_min(
+        &self,
+        combo: &IndexCombination,
+        min_count: usize,
+        scratch: &mut Vec<usize>,
+    ) -> RuntimeIntersectionCount {
+        self.intersection_indices_if_min_for_indexes(combo.as_slice(), min_count, scratch)
+    }
 
+    pub fn intersection_indices_if_min_for_indexes(
+        &self,
+        indexes: &[usize],
+        min_count: usize,
+        scratch: &mut Vec<usize>,
+    ) -> RuntimeIntersectionCount {
+        scratch.clear();
+        let gate = self.intersection_count_until_min_for_indexes(indexes, min_count);
+        if !gate.reached_min {
+            return gate;
+        }
+        let count = self.intersection_indices_for_indexes(indexes, scratch);
+        RuntimeIntersectionCount {
+            count,
+            reached_min: true,
+        }
+    }
+
+    pub fn intersection_indices_with_support_floor(
+        &self,
+        combo: &IndexCombination,
+        min_count: usize,
+        scratch: &mut Vec<usize>,
+    ) -> RuntimeIntersectionCount {
+        self.intersection_indices_with_support_floor_for_indexes(
+            combo.as_slice(),
+            min_count,
+            scratch,
+        )
+    }
+
+    pub fn intersection_indices_with_support_floor_for_indexes(
+        &self,
+        indexes: &[usize],
+        min_count: usize,
+        scratch: &mut Vec<usize>,
+    ) -> RuntimeIntersectionCount {
+        scratch.clear();
+        if indexes.is_empty() || self.row_count == 0 {
+            return RuntimeIntersectionCount {
+                count: 0,
+                reached_min: min_count == 0,
+            };
+        }
+        let Some(masks) = self.sorted_masks(indexes) else {
+            return RuntimeIntersectionCount {
+                count: 0,
+                reached_min: false,
+            };
+        };
+        let smallest_support = masks.first().map(|mask| mask.support()).unwrap_or(0);
+        if smallest_support < min_count {
+            return RuntimeIntersectionCount {
+                count: smallest_support,
+                reached_min: false,
+            };
+        }
+        let count = self.scan_sorted_masks(&masks, Some(scratch));
+        RuntimeIntersectionCount {
+            count,
+            reached_min: count >= min_count,
+        }
+    }
+
+    fn scan_indexes(&self, indexes: &[usize], hits: Option<&mut Vec<usize>>) -> usize {
+        let Some(masks) = self.sorted_masks(indexes) else {
+            return 0;
+        };
+        self.scan_sorted_masks(&masks, hits)
+    }
+
+    fn scan_sorted_masks(
+        &self,
+        masks: &[&RuntimeBitsetMask],
+        mut hits: Option<&mut Vec<usize>>,
+    ) -> usize {
         let word_len = self.row_count.div_ceil(64);
         let mut total = 0_usize;
         for word_idx in 0..word_len {
             let mut word = u64::MAX;
-            for mask in &masks {
+            for mask in masks {
                 word &= mask.words()[word_idx];
             }
             if word_idx + 1 == word_len {
@@ -146,6 +261,51 @@ impl RuntimeMaskSet {
             }
         }
         total
+    }
+
+    fn scan_indexes_until_min(
+        &self,
+        indexes: &[usize],
+        min_count: usize,
+    ) -> RuntimeIntersectionCount {
+        let Some(masks) = self.sorted_masks(indexes) else {
+            return RuntimeIntersectionCount {
+                count: 0,
+                reached_min: false,
+            };
+        };
+
+        let word_len = self.row_count.div_ceil(64);
+        let mut total = 0_usize;
+        for word_idx in 0..word_len {
+            let mut word = u64::MAX;
+            for mask in &masks {
+                word &= mask.words()[word_idx];
+            }
+            if word_idx + 1 == word_len {
+                word &= trailing_mask(self.row_count);
+            }
+            total += word.count_ones() as usize;
+            if total >= min_count {
+                return RuntimeIntersectionCount {
+                    count: total,
+                    reached_min: true,
+                };
+            }
+        }
+        RuntimeIntersectionCount {
+            count: total,
+            reached_min: false,
+        }
+    }
+
+    fn sorted_masks(&self, indexes: &[usize]) -> Option<SmallVec<[&RuntimeBitsetMask; 8]>> {
+        let mut masks = SmallVec::<[&RuntimeBitsetMask; 8]>::new();
+        for idx in indexes {
+            masks.push(self.masks.get(*idx)?);
+        }
+        masks.sort_by_key(|mask| mask.support());
+        Some(masks)
     }
 }
 
@@ -199,6 +359,98 @@ mod tests {
             1
         );
         assert_eq!(hits, vec![2]);
+    }
+
+    #[test]
+    fn runtime_masks_count_until_min_and_collect_only_when_reached() {
+        let masks = RuntimeMaskSet::new(
+            vec![
+                RuntimeBitsetMask::from_bools(&[true, true, true, false, true]),
+                RuntimeBitsetMask::from_bools(&[false, true, true, false, true]),
+            ],
+            5,
+        )
+        .expect("valid masks");
+        let combo = IndexCombination::from_vec(vec![0, 1]);
+        let mut hits = vec![99];
+
+        let under_min = masks.intersection_indices_if_min(&combo, 4, &mut hits);
+        assert_eq!(
+            under_min,
+            RuntimeIntersectionCount {
+                count: 3,
+                reached_min: false,
+            }
+        );
+        assert!(hits.is_empty());
+
+        let reached = masks.intersection_indices_if_min(&combo, 3, &mut hits);
+        assert_eq!(
+            reached,
+            RuntimeIntersectionCount {
+                count: 3,
+                reached_min: true,
+            }
+        );
+        assert_eq!(hits, vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn runtime_masks_support_floor_collects_in_one_materialization_pass() {
+        let masks = RuntimeMaskSet::new(
+            vec![
+                RuntimeBitsetMask::from_bools(&[true, true, true, false, true]),
+                RuntimeBitsetMask::from_bools(&[false, true, true, false, true]),
+            ],
+            5,
+        )
+        .expect("valid masks");
+        let combo = IndexCombination::from_vec(vec![0, 1]);
+        let mut hits = Vec::new();
+
+        let reached = masks.intersection_indices_with_support_floor(&combo, 3, &mut hits);
+        assert_eq!(
+            reached,
+            RuntimeIntersectionCount {
+                count: 3,
+                reached_min: true,
+            }
+        );
+        assert_eq!(hits, vec![1, 2, 4]);
+
+        let under_min = masks.intersection_indices_with_support_floor(&combo, 4, &mut hits);
+        assert_eq!(
+            under_min,
+            RuntimeIntersectionCount {
+                count: 3,
+                reached_min: false,
+            }
+        );
+        assert!(hits.is_empty());
+    }
+
+    #[test]
+    fn runtime_masks_support_floor_rejects_on_single_mask_support_before_intersection() {
+        let masks = RuntimeMaskSet::new(
+            vec![
+                RuntimeBitsetMask::from_bools(&[true, true, false, false, false]),
+                RuntimeBitsetMask::from_bools(&[false, false, true, true, true]),
+            ],
+            5,
+        )
+        .expect("valid masks");
+        let combo = IndexCombination::from_vec(vec![0, 1]);
+        let mut hits = vec![99];
+
+        let under_min = masks.intersection_indices_with_support_floor(&combo, 3, &mut hits);
+        assert_eq!(
+            under_min,
+            RuntimeIntersectionCount {
+                count: 2,
+                reached_min: false,
+            }
+        );
+        assert!(hits.is_empty());
     }
 
     #[test]

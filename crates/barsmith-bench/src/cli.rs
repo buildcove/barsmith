@@ -30,7 +30,7 @@ pub struct RunArgs {
     pub suite: String,
 
     /// Timed samples per benchmark.
-    #[arg(long = "samples", default_value_t = 21)]
+    #[arg(long = "samples", default_value_t = 21, value_parser = parse_positive_usize)]
     pub samples: usize,
 
     /// Untimed warmup samples per benchmark.
@@ -57,19 +57,19 @@ pub struct RunArgs {
     #[arg(long = "barsmith-bin", value_hint = clap::ValueHint::FilePath)]
     pub barsmith_bin: Option<PathBuf>,
 
-    #[arg(long = "max-depth", default_value_t = 2)]
+    #[arg(long = "max-depth", default_value_t = 2, value_parser = parse_positive_usize)]
     pub max_depth: usize,
 
-    #[arg(long = "min-samples", default_value_t = 25)]
+    #[arg(long = "min-samples", default_value_t = 25, value_parser = parse_positive_usize)]
     pub min_samples: usize,
 
-    #[arg(long = "max-combos", default_value_t = 200)]
+    #[arg(long = "max-combos", default_value_t = 200, value_parser = parse_positive_usize)]
     pub max_combos: usize,
 
-    #[arg(long = "batch-size", default_value_t = 200)]
+    #[arg(long = "batch-size", default_value_t = 200, value_parser = parse_positive_usize)]
     pub batch_size: usize,
 
-    #[arg(long = "workers", default_value_t = 1)]
+    #[arg(long = "workers", default_value_t = 1, value_parser = parse_positive_usize)]
     pub workers: usize,
 
     /// Device mode forwarded to CLI combination benchmarks.
@@ -80,11 +80,11 @@ pub struct RunArgs {
     pub eval_device: String,
 
     /// Median regression budget recorded in the benchmark report.
-    #[arg(long = "median-budget-pct", default_value_t = 3.0)]
+    #[arg(long = "median-budget-pct", default_value_t = 3.0, value_parser = parse_nonnegative_f64)]
     pub median_budget_pct: f64,
 
     /// p95 regression budget recorded in the benchmark report.
-    #[arg(long = "p95-budget-pct", default_value_t = 5.0)]
+    #[arg(long = "p95-budget-pct", default_value_t = 5.0, value_parser = parse_nonnegative_f64)]
     pub p95_budget_pct: f64,
 }
 
@@ -102,12 +102,139 @@ pub struct CompareArgs {
     #[arg(long = "markdown-out", value_hint = clap::ValueHint::FilePath)]
     pub markdown_out: Option<PathBuf>,
 
-    #[arg(long = "median-budget-pct", default_value_t = 3.0)]
+    #[arg(long = "median-budget-pct", default_value_t = 3.0, value_parser = parse_nonnegative_f64)]
     pub median_budget_pct: f64,
 
-    #[arg(long = "p95-budget-pct", default_value_t = 5.0)]
+    #[arg(long = "p95-budget-pct", default_value_t = 5.0, value_parser = parse_nonnegative_f64)]
     pub p95_budget_pct: f64,
 
     #[arg(long = "fail-on-regression", default_value_t = false)]
     pub fail_on_regression: bool,
+
+    /// Compare a targeted candidate suite against a larger baseline report.
+    ///
+    /// This ignores baseline rows that are outside the candidate and suppresses
+    /// suite/work-directory workload identity differences that are expected
+    /// when extracting one hot-path suite from a smoke or all-suite baseline.
+    #[arg(long = "allow-candidate-subset", default_value_t = false)]
+    pub allow_candidate_subset: bool,
+}
+
+fn parse_nonnegative_f64(value: &str) -> Result<f64, String> {
+    let parsed = value
+        .parse::<f64>()
+        .map_err(|error| format!("expected a finite non-negative number: {error}"))?;
+    if parsed.is_finite() && parsed >= 0.0 {
+        Ok(parsed)
+    } else {
+        Err("value must be finite and non-negative".to_string())
+    }
+}
+
+fn parse_positive_usize(value: &str) -> Result<usize, String> {
+    let parsed = value
+        .parse::<usize>()
+        .map_err(|error| format!("expected a positive integer: {error}"))?;
+    if parsed == 0 {
+        Err("value must be greater than zero".to_string())
+    } else {
+        Ok(parsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::Parser;
+
+    #[test]
+    fn run_rejects_zero_workload_sizes() {
+        for flag in [
+            "--samples",
+            "--max-depth",
+            "--min-samples",
+            "--max-combos",
+            "--batch-size",
+            "--workers",
+        ] {
+            let error = Cli::try_parse_from(["barsmith-bench", "run", flag, "0"])
+                .expect_err("zero workload values should fail closed")
+                .to_string();
+            assert!(error.contains("greater than zero"), "{flag}: {error}");
+        }
+    }
+
+    #[test]
+    fn run_rejects_overflowing_workload_sizes() {
+        for flag in [
+            "--samples",
+            "--max-depth",
+            "--min-samples",
+            "--max-combos",
+            "--batch-size",
+            "--workers",
+        ] {
+            let error = Cli::try_parse_from([
+                "barsmith-bench",
+                "run",
+                flag,
+                "999999999999999999999999999999",
+            ])
+            .expect_err("overflowing workload values should fail closed")
+            .to_string();
+            assert!(error.contains("positive integer"), "{flag}: {error}");
+        }
+    }
+
+    #[test]
+    fn run_rejects_overflowing_warmups() {
+        Cli::try_parse_from([
+            "barsmith-bench",
+            "run",
+            "--warmups",
+            "999999999999999999999999999999",
+        ])
+        .expect_err("overflowing warmup counts should fail closed");
+    }
+
+    #[test]
+    fn budgets_must_be_real_numbers() {
+        let run_error =
+            Cli::try_parse_from(["barsmith-bench", "run", "--median-budget-pct", "NaN"])
+                .expect_err("NaN run budgets should fail closed")
+                .to_string();
+        assert!(run_error.contains("finite and non-negative"));
+
+        let run_overflow_error =
+            Cli::try_parse_from(["barsmith-bench", "run", "--median-budget-pct", "1e999"])
+                .expect_err("overflowing run budgets should fail closed")
+                .to_string();
+        assert!(run_overflow_error.contains("finite and non-negative"));
+
+        let compare_error = Cli::try_parse_from([
+            "barsmith-bench",
+            "compare",
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--p95-budget-pct=-1",
+        ])
+        .expect_err("negative compare budgets should fail closed")
+        .to_string();
+        assert!(compare_error.contains("finite and non-negative"));
+
+        let compare_overflow_error = Cli::try_parse_from([
+            "barsmith-bench",
+            "compare",
+            "--baseline",
+            "baseline.json",
+            "--candidate",
+            "candidate.json",
+            "--p95-budget-pct=1e999",
+        ])
+        .expect_err("overflowing compare budgets should fail closed")
+        .to_string();
+        assert!(compare_overflow_error.contains("finite and non-negative"));
+    }
 }

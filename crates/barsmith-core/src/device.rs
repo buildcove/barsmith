@@ -48,7 +48,8 @@ mod gpu {
 
     const MAX_COMBO_DEPTH: usize = 8;
     const WORKGROUP_SIZE: u32 = 128;
-    const DEFAULT_CHUNK_COMBOS: usize = 1_000_000;
+    const PORTABLE_DEFAULT_CHUNK_COMBOS: usize = 1_000_000;
+    const APPLE_SILICON_DEFAULT_CHUNK_COMBOS: usize = 8_000_000;
     const GPU_CHUNK_COMBOS_ENV: &str = "BARSMITH_GPU_CHUNK_COMBOS";
 
     #[repr(C)]
@@ -291,11 +292,14 @@ mod gpu {
                 cache: None,
             });
 
+            let adapter_name = info.name;
+            let backend = format!("{:?}", info.backend);
             let limits = device.limits();
-            let chunk_combos = DEFAULT_CHUNK_COMBOS.min(
-                (limits.max_storage_buffer_binding_size as usize / (MAX_COMBO_DEPTH * 4)).max(1),
-            );
-            let chunk_combos = configured_chunk_combos(chunk_combos)?;
+            let max_supported_chunk =
+                (limits.max_storage_buffer_binding_size as usize / (MAX_COMBO_DEPTH * 4)).max(1);
+            let default_chunk = default_chunk_combos(max_supported_chunk, &adapter_name, &backend);
+            let chunk_combos = configured_chunk_combos(default_chunk, max_supported_chunk);
+            let chunk_combos = chunk_combos?;
 
             Ok(Self {
                 device,
@@ -309,8 +313,8 @@ mod gpu {
                 last_hi_mask,
                 has_gate: gate.is_some(),
                 chunk_combos,
-                adapter_name: info.name,
-                backend: format!("{:?}", info.backend),
+                adapter_name,
+                backend,
                 chunk_buffers: None,
             })
         }
@@ -534,9 +538,21 @@ mod gpu {
         }
     }
 
-    fn configured_chunk_combos(max_supported: usize) -> Result<usize> {
+    fn default_chunk_combos(max_supported: usize, adapter_name: &str, backend: &str) -> usize {
         let max_supported = max_supported.max(1);
-        let default = DEFAULT_CHUNK_COMBOS.min(max_supported);
+        let preferred = if backend.eq_ignore_ascii_case("metal")
+            && adapter_name.to_ascii_lowercase().contains("apple")
+        {
+            APPLE_SILICON_DEFAULT_CHUNK_COMBOS
+        } else {
+            PORTABLE_DEFAULT_CHUNK_COMBOS
+        };
+        preferred.min(max_supported)
+    }
+
+    fn configured_chunk_combos(default: usize, max_supported: usize) -> Result<usize> {
+        let max_supported = max_supported.max(1);
+        let default = default.clamp(1, max_supported);
         let Ok(raw) = std::env::var(GPU_CHUNK_COMBOS_ENV) else {
             return Ok(default);
         };
@@ -667,12 +683,31 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     #[cfg(test)]
     mod tests {
-        use super::last_word_masks;
+        use super::{
+            APPLE_SILICON_DEFAULT_CHUNK_COMBOS, PORTABLE_DEFAULT_CHUNK_COMBOS,
+            default_chunk_combos, last_word_masks,
+        };
 
         #[test]
         fn last_word_masks_handles_32_bit_boundary() {
             assert_eq!(last_word_masks(160), (u32::MAX, 0));
             assert_eq!(last_word_masks(161), (u32::MAX, 1));
+        }
+
+        #[test]
+        fn default_chunk_combos_prefers_large_metal_chunks_on_apple_silicon() {
+            assert_eq!(
+                default_chunk_combos(32_000_000, "Apple M4", "Metal"),
+                APPLE_SILICON_DEFAULT_CHUNK_COMBOS
+            );
+            assert_eq!(
+                default_chunk_combos(32_000_000, "Discrete GPU", "Vulkan"),
+                PORTABLE_DEFAULT_CHUNK_COMBOS
+            );
+            assert_eq!(
+                default_chunk_combos(2_000_000, "Apple M4", "Metal"),
+                2_000_000
+            );
         }
     }
 }

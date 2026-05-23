@@ -12,6 +12,7 @@ use polars_io::prelude::{ParquetCompression, ParquetWriter};
 use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
+use crate::artifact_io::{ParentDirSync, create_temp_file_for_path, replace_temp_file};
 use crate::config::{Config, Direction};
 use crate::run_identity::{
     RUN_MANIFEST_FILE, config_run_identity_hash, validate_or_write_run_manifest,
@@ -595,26 +596,24 @@ impl CumulativeStore {
 
             let filename = format!("part-{:016}.parquet", self.batch_counter);
             let file_path = self.results_dir.join(filename);
-            let temp_path = file_path.with_extension("parquet.tmp");
+            let (temp_path, mut file) = create_temp_file_for_path(&file_path)?;
             self.batch_counter += 1;
 
             let parquet_start = Instant::now();
-            {
-                let mut file = File::create(&temp_path)
-                    .with_context(|| format!("Unable to create {}", temp_path.display()))?;
+            let write_result = (|| -> Result<()> {
                 ParquetWriter::new(&mut file)
                     .with_compression(ParquetCompression::Zstd(None))
                     .finish(&mut df)
                     .context("Failed to write Parquet batch")?;
                 file.sync_all()
-                    .with_context(|| format!("Unable to sync {}", temp_path.display()))?;
+                    .with_context(|| format!("Unable to sync {}", temp_path.display()))
+            })();
+            if let Err(error) = write_result {
+                let _ = fs::remove_file(&temp_path);
+                return Err(error);
             }
-            fs::rename(&temp_path, &file_path).with_context(|| {
-                format!(
-                    "Unable to atomically replace Parquet batch {}",
-                    file_path.display()
-                )
-            })?;
+            drop(file);
+            replace_temp_file(&temp_path, &file_path, ParentDirSync::Skip)?;
             parquet_ms = (parquet_start.elapsed().as_secs_f32() * 1000.0).round() as u64;
             parquet_path = Some(file_path.clone());
         }
@@ -886,16 +885,29 @@ impl CumulativeStore {
 }
 
 fn existing_batch_count(results_dir: &Path) -> Result<usize> {
-    let mut count = 0usize;
+    let mut next_batch_index = 0usize;
     if results_dir.exists() {
         for entry in fs::read_dir(results_dir)? {
             let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with("part-") {
-                count += 1;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(index) = parquet_part_index(&name) {
+                let next = index.checked_add(1).ok_or_else(|| {
+                    anyhow!("Parquet batch index is too large to advance: {name}")
+                })?;
+                next_batch_index = next_batch_index.max(next);
             }
         }
     }
-    Ok(count)
+    Ok(next_batch_index)
+}
+
+fn parquet_part_index(name: &str) -> Option<usize> {
+    let index = name
+        .strip_prefix("part-")?
+        .strip_suffix(".parquet")?
+        .parse::<usize>()
+        .ok()?;
+    Some(index)
 }
 
 fn has_parquet_files(results_dir: &Path) -> Result<bool> {

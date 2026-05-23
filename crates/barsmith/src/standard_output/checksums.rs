@@ -8,6 +8,8 @@ use barsmith_core::protocol::{
 };
 use barsmith_core::run_policy::RUN_POLICY_DIR;
 
+use barsmith_core::artifact_io::write_text as write_text_atomic;
+
 use super::StandardOutputPlan;
 
 pub(super) fn write_forward_checksums(
@@ -103,7 +105,7 @@ fn write_checksum_file(plan: &StandardOutputPlan, paths: Vec<PathBuf>) -> Result
     }
 
     let checksum_path = plan.output_dir.join("checksums.sha256");
-    fs::write(&checksum_path, lines).with_context(|| "failed to write checksums.sha256")?;
+    write_text_atomic(&checksum_path, lines).with_context(|| "failed to write checksums.sha256")?;
     Ok(checksum_path)
 }
 

@@ -12,8 +12,12 @@ DATA="${DATA:-$HOME/Desktop/es_30m_pre2025.csv}"
 OUT_BASE="${OUT_BASE:-tmp/profile_runs}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/cargo_build_jobs.sh"
+# shellcheck source=scripts/path_safety.sh
+source "$ROOT/scripts/path_safety.sh"
 barsmith_configure_cargo_build_jobs
 
+cd "$ROOT"
+barsmith_assert_repo_scratch_dir "$OUT_BASE" "profile output base"
 mkdir -p "$OUT_BASE"
 
 run_case () {
