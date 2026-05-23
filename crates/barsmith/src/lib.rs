@@ -232,14 +232,14 @@ pub fn run_with_registry(registry: TargetRegistry) -> Result<()> {
             log_invocation(log_file.as_ref());
             standard_output::write_start_files(&output_plan)?;
 
-            let ack_new_df = args.ack_new_df;
+            let ack_source_change = args.ack_source_change;
             let config =
                 args.into_config_with_registry(output_plan.output_dir.clone(), registry)?;
             tracing::info!(target = %config.target, "running strategy preparation");
             let run_result = run_custom_pipeline_with_options_and_registry(
                 config.clone(),
                 CustomPipelineOptions {
-                    ack_new_df,
+                    ack_source_change,
                     drop_nan_rows_in_core: true,
                 },
                 registry,

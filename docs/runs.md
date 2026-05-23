@@ -55,8 +55,8 @@ and Git-trackable registry records also list active policy IDs, excluded
 features, and enumeration-compatibility features so later audits can explain
 why a resumed run has fewer visible formulas than the raw catalog allows.
 
-When reusing a folder, pass `--ack-new-df` if the prepared CSV needs to be
-rewritten.
+When reusing a folder, pass `--ack-source-change` if the prepared CSV needs to
+be rewritten after an intentional source or feature-surface change.
 
 ## Audit Records
 

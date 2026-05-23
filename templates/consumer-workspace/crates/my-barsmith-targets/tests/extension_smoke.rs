@@ -2,8 +2,8 @@ use std::fs;
 
 use anyhow::Result;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
-use barsmith_target_kit::features::FeatureCatalog;
-use barsmith_target_kit::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
+use barsmith_sdk::target_kit::features::FeatureCatalog;
+use barsmith_sdk::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use my_barsmith_targets::TARGET_REGISTRY;
 use polars_io::SerReader;
 use polars_io::prelude::CsvReadOptions;
@@ -115,4 +115,16 @@ timestamp,open,high,low,close,volume
     );
 
     Ok(())
+}
+
+#[test]
+fn template_documents_target_config_schema() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../src/targets/my_target/target_config_schema.json"
+    ))
+    .expect("target config schema is valid JSON");
+
+    assert_eq!(schema["kind"], "barsmith_target_config_schema");
+    assert_eq!(schema["target"], "my_target");
+    assert_eq!(schema["parameters"]["gap-threshold"]["type"], "number");
 }

@@ -125,7 +125,7 @@ target/release/barsmith-example \
   --stats-detail core \
   --report formula \
   --top-k 3 \
-  --ack-new-df
+  --ack-source-change
 
 target/release/barsmith-example \
   eval-formulas \

@@ -11,7 +11,16 @@ It includes:
 - a custom numeric feature: `user_gap_from_prev_close_pct`,
 - a custom boolean feature: `user_large_gap_up`,
 - target-local feature policy and smoke tests.
+- an example target config schema:
+  `crates/my-barsmith-targets/src/targets/my_target/target_config_schema.json`.
 
 The checked-in template uses local path dependencies so it can be tested from a
 Barsmith checkout. Replace those paths with GitHub tags for reproducible
 consumer installs.
+
+The important dependency boundary is:
+
+- wrapper binaries depend on `barsmith-bars`,
+- target and indicator crates depend on `barsmith-sdk`,
+- private or third-party code does not need to import internal framework crates
+  unless it is writing tests against internals.

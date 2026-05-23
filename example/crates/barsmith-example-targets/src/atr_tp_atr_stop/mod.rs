@@ -1,8 +1,6 @@
 use anyhow::Result;
-use barsmith_core::config::Config;
-use barsmith_target_kit::{
-    TargetFrame, TargetMetadata,
-    targets::common::{attach::attach_atr_stop, barrier::compute_atr_bracket_target_resolution},
+use barsmith_sdk::{
+    Config, TargetFrame, TargetMetadata, attach_atr_stop, compute_atr_bracket_target_resolution,
 };
 
 use crate::features::demo_blocks::DEMO_FEATURE_BLOCKS;

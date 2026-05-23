@@ -1,4 +1,4 @@
-use barsmith_target_kit::{PairwiseRule, TargetFeatureSpec};
+use barsmith_sdk::{PairwiseRule, TargetFeatureSpec};
 
 pub const BOOLEAN_NOTE: &str = "Example candle-pattern feature for atr_tp_atr_stop";
 pub const CONTINUOUS_NOTE: &str =

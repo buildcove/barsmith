@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "kind": "barsmith_target_config_schema",
+  "target": "my_target",
+  "parameters": {
+    "gap-threshold": {
+      "type": "number",
+      "default": 0.0025,
+      "minimum": 0.0,
+      "description": "Example target-local threshold for custom gap features. Wrapper CLIs can parse this value and apply it before building the target registry."
+    }
+  }
+}

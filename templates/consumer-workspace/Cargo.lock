@@ -447,6 +447,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "barsmith-bars"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "barsmith",
+ "barsmith-sdk",
+]
+
+[[package]]
 name = "barsmith-core"
 version = "0.1.0"
 dependencies = [
@@ -470,6 +479,14 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "wgpu",
+]
+
+[[package]]
+name = "barsmith-sdk"
+version = "0.1.0"
+dependencies = [
+ "barsmith-core",
+ "barsmith-target-kit",
 ]
 
 [[package]]
@@ -2452,7 +2469,7 @@ name = "my-barsmith"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "barsmith",
+ "barsmith-bars",
  "my-barsmith-targets",
 ]
 
@@ -2462,9 +2479,11 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "barsmith-core",
+ "barsmith-sdk",
  "barsmith-target-kit",
  "polars",
  "polars-io",
+ "serde_json",
  "tempfile",
 ]
 

@@ -15,14 +15,14 @@ use crate::targets::registry::{PUBLIC_TARGET_REGISTRY, TargetRegistry};
 
 pub struct PrepareDatasetOptions {
     pub drop_nan_rows_in_core: bool,
-    pub ack_new_df: bool,
+    pub ack_source_change: bool,
 }
 
 impl Default for PrepareDatasetOptions {
     fn default() -> Self {
         Self {
             drop_nan_rows_in_core: true,
-            ack_new_df: false,
+            ack_source_change: false,
         }
     }
 }
@@ -74,7 +74,7 @@ pub fn prepare_dataset_with_options_and_registry(
                 );
                 return Ok(output_path);
             }
-            if !options.ack_new_df {
+            if !options.ack_source_change {
                 return Err(anyhow!(
                     "Existing barsmith_prepared.csv differs from newly engineered dataframe.\n\
                      path: {}\n\
@@ -82,7 +82,7 @@ pub fn prepare_dataset_with_options_and_registry(
                      new sha256: {}\n\
                      existing canonical-column sha256: {}\n\
                      new canonical-column sha256: {}\n\
-                     Rerun with --ack-new-df to overwrite and continue, or choose a fresh --run-id to preserve prior results.",
+                     Rerun with --ack-source-change to overwrite and continue, or choose a fresh --run-id to preserve prior results.",
                     output_path.display(),
                     old_hash,
                     new_hash,
@@ -94,7 +94,7 @@ pub fn prepare_dataset_with_options_and_registry(
                 existing_hash = %old_hash,
                 new_hash = %new_hash,
                 path = %output_path.display(),
-                "Prepared dataset hash mismatch; overwriting because ack_new_df=true"
+                "Prepared dataset hash mismatch; overwriting because ack_source_change=true"
             );
         } else {
             let row_count = engineer.data_frame_mut().height();

@@ -27,14 +27,14 @@ pub use targets::{FeatureFrame, TargetFrame, TargetTuple};
 
 #[derive(Clone, Copy, Debug)]
 pub struct CustomPipelineOptions {
-    pub ack_new_df: bool,
+    pub ack_source_change: bool,
     pub drop_nan_rows_in_core: bool,
 }
 
 impl Default for CustomPipelineOptions {
     fn default() -> Self {
         Self {
-            ack_new_df: false,
+            ack_source_change: false,
             drop_nan_rows_in_core: true,
         }
     }
@@ -60,7 +60,7 @@ pub fn run_custom_pipeline_with_options_and_registry(
     let prepared_csv = prepare_dataset_with_options_and_registry(
         &config,
         PrepareDatasetOptions {
-            ack_new_df: options.ack_new_df,
+            ack_source_change: options.ack_source_change,
             drop_nan_rows_in_core: options.drop_nan_rows_in_core,
         },
         registry,

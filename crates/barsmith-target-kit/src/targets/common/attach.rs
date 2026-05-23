@@ -297,6 +297,6 @@ pub(crate) fn options_to_i64(values: Vec<Option<usize>>) -> Vec<Option<i64>> {
 pub(crate) fn missing_atr_context(target_name: &str) -> String {
     format!(
         "Missing required 'atr' column for {target_name} target. Re-generate the engineered dataset \
-         with --ack-new-df or choose a fresh --run-id so 'atr' is present."
+         with --ack-source-change or choose a fresh --run-id so 'atr' is present."
     )
 }

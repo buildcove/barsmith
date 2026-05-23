@@ -198,13 +198,14 @@ pub fn apply_forward_output_defaults(args: &mut EvalFormulasArgs, plan: &Standar
 mod tests {
     use super::*;
     use crate::cli::{
-        DirectionValue, EvalDeviceValue, EvalProfileValue, PositionSizingValue, ReportMetricsValue,
-        StackingModeValue, StopDistanceUnitValue,
+        CombWorkflowValue, DirectionValue, EvalDeviceValue, EvalProfileValue, PositionSizingValue,
+        ReportMetricsValue, StackingModeValue, StopDistanceUnitValue,
     };
     use crate::stats_detail::StatsDetailValue;
 
     fn args() -> CombArgs {
         CombArgs {
+            workflow: CombWorkflowValue::Bars,
             csv_path: PathBuf::from("data/ES 30m official.csv"),
             direction: DirectionValue::Long,
             target: "atr_tp_atr_stop".to_string(),
@@ -232,13 +233,13 @@ mod tests {
             report_metrics: ReportMetricsValue::Full,
             top_k: 5,
             force: false,
-            ack_new_df: false,
+            ack_source_change: false,
             feature_pairs: false,
             feature_pairs_limit: None,
             max_drawdown: 30.0,
             max_drawdown_report: None,
             min_calmar_report: None,
-            subset_pruning: false,
+            no_subset_pruning: false,
             stats_detail: StatsDetailValue::Core,
             profile_eval: EvalProfileValue::Off,
             eval_device: EvalDeviceValue::Cpu,

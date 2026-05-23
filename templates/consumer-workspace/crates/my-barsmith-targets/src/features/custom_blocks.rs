@@ -1,5 +1,5 @@
 use anyhow::Result;
-use barsmith_target_kit::{FeatureBlock, FeatureFrame};
+use barsmith_sdk::{FeatureBlock, FeatureFrame};
 
 use crate::indicators::gaps::gap_from_previous_close_pct;
 
@@ -23,4 +23,3 @@ fn compute_gap_features(frame: &mut FeatureFrame<'_>) -> Result<()> {
     frame.add_boolean_feature("user_large_gap_up", large_gap_up)?;
     Ok(())
 }
-

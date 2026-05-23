@@ -1,4 +1,4 @@
-use barsmith_target_kit::TargetFeatureSpec;
+use barsmith_sdk::TargetFeatureSpec;
 
 pub const FEATURE_SPEC: TargetFeatureSpec = TargetFeatureSpec::new(
     "custom boolean feature",
@@ -9,4 +9,3 @@ pub const FEATURE_SPEC: TargetFeatureSpec = TargetFeatureSpec::new(
     &["user_gap_from_prev_close_pct"],
     &[],
 );
-

@@ -2,7 +2,7 @@ pub mod atr_tp_atr_stop;
 pub mod features;
 pub mod indicators;
 
-use barsmith_target_kit::{TargetMetadata, TargetRegistry};
+use barsmith_sdk::{TargetMetadata, TargetRegistry};
 
 pub const TARGETS: &[TargetMetadata] = &[atr_tp_atr_stop::METADATA];
 

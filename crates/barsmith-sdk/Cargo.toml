@@ -1,0 +1,18 @@
+[package]
+name = "barsmith-sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Stable extension SDK surface for Barsmith wrapper crates."
+license = "Apache-2.0"
+repository = "https://github.com/latentedge/barsmith"
+readme = "../../README.md"
+rust-version = "1.85.1"
+publish = false
+
+[lib]
+name = "barsmith_sdk"
+path = "src/lib.rs"
+
+[dependencies]
+barsmith_core = { package = "barsmith-core", path = "../barsmith-core", version = "0.1.0" }
+barsmith_target_kit = { package = "barsmith-target-kit", path = "../barsmith-target-kit", version = "0.1.0" }

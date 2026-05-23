@@ -41,6 +41,14 @@ impl BitsetMask {
         }
     }
 
+    pub(crate) fn from_runtime_words(words: Vec<u64>, len: usize, support: usize) -> Self {
+        Self {
+            words,
+            len,
+            support,
+        }
+    }
+
     pub(crate) fn from_finite_f64(values: &[f64]) -> Self {
         let len = values.len();
         if len == 0 {

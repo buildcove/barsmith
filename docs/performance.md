@@ -90,7 +90,7 @@ scripts/performance_gate.sh
 ```
 
 CLI benchmark suites use the public `barsmith-example` wrapper by default
-because the framework binary intentionally has no built-in targets. Private
+because the target-agnostic `barsmith` binary intentionally has no built-in targets. Private
 wrappers can be measured by setting `BARSMITH_CLI_BIN` to the built binary.
 Set `BARSMITH_EVAL_DEVICE=gpu`, `auto`, or `cpu` to force the device mode used
 by CLI benchmark suites. CLI suites that execute `comb` use device-scoped

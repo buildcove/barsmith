@@ -29,7 +29,7 @@ wrapper:
 RUSTFLAGS="-C target-cpu=native" cargo install \
   --git https://github.com/latentedge/barsmith \
   --tag v0.1.0-alpha.1 \
-  -p barsmith \
+  -p barsmith-cli \
   --locked \
   --force
 ```
@@ -164,7 +164,10 @@ those gates explicitly, and the effective policy is persisted with the run.
 crates/
   barsmith-core/        # search, formula evaluation, storage, run identity
   barsmith-target-kit/  # target registry, feature-block API, target helpers
-  barsmith/             # target-agnostic CLI library and framework binary
+  barsmith-sdk/         # stable extension SDK re-export surface
+  barsmith/             # shared target-agnostic CLI implementation library
+  barsmith-bars/        # OHLCV/bars workflow facade for wrapper binaries
+  barsmith-cli/         # official target-agnostic CLI package
   barsmith-bench/       # benchmark and regression gate
 
 example/
@@ -178,10 +181,24 @@ third-party wrappers own their own indicators, features, target policy, and run
 artifacts. Public crates must never depend on private crates.
 
 Companion repositories provide their own static `TargetRegistry` and call
-`barsmith::run_with_registry(...)` from a wrapper binary. Target registration
-happens before preparation and catalog generation; the evaluator still receives
-plain prepared columns, so extension support does not add dispatch overhead to
-the search hot path.
+`barsmith_bars::run_with_registry(...)` from a wrapper binary. Target and
+feature crates should depend on `barsmith-sdk` for the public extension
+contracts. Target registration happens before preparation and catalog
+generation; the evaluator still receives plain prepared columns, so extension
+support does not add dispatch overhead to the search hot path.
+
+Downstream users should pin this repository by Git tag or commit SHA until
+crates.io publication is explicitly approved:
+
+```toml
+[dependencies]
+barsmith_bars = { package = "barsmith-bars", git = "https://github.com/latentedge/barsmith", tag = "v0.1.0-alpha.1" }
+barsmith_sdk = { package = "barsmith-sdk", git = "https://github.com/latentedge/barsmith", tag = "v0.1.0-alpha.1" }
+```
+
+Release tags use semver-style names such as `v0.1.0-alpha.1`. Any breaking
+change to `barsmith-sdk` extension contracts or target policy schema must ship
+with a migration note in `CHANGELOG.md` and the affected docs.
 
 `barsmith_core::search_runtime` exposes the small domain-neutral pieces that
 other Rust adapters can reuse without depending on private strategy code:

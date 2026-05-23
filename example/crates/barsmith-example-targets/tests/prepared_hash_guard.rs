@@ -109,14 +109,14 @@ fn prepared_dataset_hash_mismatch_requires_ack() -> anyhow::Result<()> {
     .expect_err("expected hash mismatch error");
     let msg = err.to_string();
     assert!(
-        msg.contains("ack-new-df"),
-        "error should mention --ack-new-df, got: {msg}"
+        msg.contains("ack-source-change"),
+        "error should mention --ack-source-change, got: {msg}"
     );
 
     prepare_dataset_with_options_and_registry(
         &config2,
         PrepareDatasetOptions {
-            ack_new_df: true,
+            ack_source_change: true,
             drop_nan_rows_in_core: false,
         },
         EXAMPLE_TARGET_REGISTRY,

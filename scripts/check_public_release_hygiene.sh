@@ -23,8 +23,12 @@ if ! grep -q 'target-cpu=native' .cargo/config.toml; then
   fail ".cargo/config.toml must keep target-cpu=native as the default local release build policy"
 fi
 
-if ! grep -q 'name = "barsmith"' crates/barsmith/Cargo.toml; then
-  fail "public binary package must be named barsmith"
+if ! grep -q 'name = "barsmith-cli"' crates/barsmith-cli/Cargo.toml; then
+  fail "official public CLI package must be named barsmith-cli"
+fi
+
+if ! grep -q 'name = "barsmith"' crates/barsmith-cli/Cargo.toml; then
+  fail "official public CLI binary must be named barsmith"
 fi
 
 for required in \
@@ -95,6 +99,7 @@ while IFS= read -r path; do
   esac
 done < <(git ls-files)
 
+barsmith_cargo_with_build_jobs test -p barsmith-cli official_cli_prints_version
 barsmith_cargo_with_build_jobs test -p barsmith-target-kit framework_registry_has_no_targets
 barsmith_cargo_with_build_jobs test -p barsmith-example-targets atr_example_boolean_catalog_is_the_public_demo_surface
 scripts/check_consumer_template.sh

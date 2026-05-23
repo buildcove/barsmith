@@ -1,5 +1,5 @@
 use anyhow::Result;
-use barsmith_target_kit::{FeatureBlock, FeatureFrame};
+use barsmith_sdk::{FeatureBlock, FeatureFrame};
 
 use crate::indicators::{candle_patterns, moving_average, rsi, volatility};
 

@@ -2,7 +2,11 @@
 //! deterministic combination ordering without futures-specific semantics.
 
 mod catalog;
+mod gpu;
 mod mask;
 
 pub use catalog::{RuntimePredicate, SearchCatalog};
+pub use gpu::{
+    RuntimeDeviceCount, RuntimeGpuBatchMetrics, RuntimeGpuCountBatch, RuntimeGpuCountFirstEngine,
+};
 pub use mask::{RuntimeBitsetMask, RuntimeIntersectionCount, RuntimeMaskSet};

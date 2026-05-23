@@ -1,6 +1,5 @@
 use anyhow::Result;
-use barsmith_core::{Config, Direction};
-use barsmith_target_kit::{TargetFrame, TargetMetadata};
+use barsmith_sdk::{Config, Direction, TargetFrame, TargetMetadata};
 
 use crate::features::custom_blocks::CUSTOM_FEATURE_BLOCKS;
 

@@ -1023,6 +1023,11 @@ pub struct ResultsArgs {
 
 #[derive(Parser, Debug)]
 pub struct CombArgs {
+    /// Search workflow. The public binary supports bars; private wrappers can
+    /// route other workflows before delegating to this parser.
+    #[arg(long = "workflow", value_enum, default_value = "bars")]
+    pub workflow: CombWorkflowValue,
+
     /// Path to the input CSV file with OHLCV data
     #[arg(long = "csv", value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
     pub csv_path: PathBuf,
@@ -1155,10 +1160,10 @@ pub struct CombArgs {
     #[arg(long = "force", default_value_t = false)]
     pub force: bool,
 
-    /// Acknowledge that a newly engineered dataset differs from an existing
-    /// barsmith_prepared.csv in the run folder; overwrite and continue.
-    #[arg(long = "ack-new-df", default_value_t = false)]
-    pub ack_new_df: bool,
+    /// Acknowledge that a newly engineered source/prepared dataset differs
+    /// from the existing run artifact; overwrite and continue.
+    #[arg(long = "ack-source-change", default_value_t = false)]
+    pub ack_source_change: bool,
 
     /// Enable numeric feature-to-feature comparisons (pairwise conditions)
     #[arg(long = "feature-pairs", default_value_t = false)]
@@ -1183,10 +1188,11 @@ pub struct CombArgs {
     #[arg(long = "min-calmar-report")]
     pub min_calmar_report: Option<f64>,
 
-    /// Enable subset-based pruning of higher-depth combinations using
-    /// zero-sample depth-2 pairs as dead prefixes.
-    #[arg(long = "subset-pruning", default_value_t = false)]
-    pub subset_pruning: bool,
+    /// Disable subset-based pruning of higher-depth combinations using known
+    /// dead prefixes. Subset pruning is enabled by default because it preserves
+    /// exact semantics while avoiding impossible supersets.
+    #[arg(long = "no-subset-pruning", default_value_t = false)]
+    pub no_subset_pruning: bool,
 
     /// Control how much per-combination statistics detail is computed.
     ///
@@ -1306,6 +1312,12 @@ impl CombArgs {
         output_dir: PathBuf,
         registry: TargetRegistry,
     ) -> Result<Config> {
+        if !matches!(self.workflow, CombWorkflowValue::Bars) {
+            return Err(anyhow::anyhow!(
+                "public barsmith only supports --workflow bars; use a workflow wrapper for {}",
+                self.workflow.as_str()
+            ));
+        }
         let include_date_start = parse_optional_date(self.date_start.as_deref())?;
         let include_date_end = parse_optional_date(self.date_end.as_deref())?;
         let direction = self.direction.to_direction();
@@ -1466,7 +1478,7 @@ impl CombArgs {
             strict_min_pruning: true,
             enable_feature_pairs: self.feature_pairs,
             feature_pairs_limit: self.feature_pairs_limit,
-            enable_subset_pruning: self.subset_pruning,
+            enable_subset_pruning: !self.no_subset_pruning,
             catalog_hash: None,
             stats_detail: self.stats_detail.to_mode(),
             eval_profile: self.profile_eval.to_mode(),
@@ -1506,6 +1518,19 @@ impl CombArgs {
                 names
             },
         })
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum CombWorkflowValue {
+    Bars,
+}
+
+impl CombWorkflowValue {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CombWorkflowValue::Bars => "bars",
+        }
     }
 }
 
@@ -1859,6 +1884,7 @@ mod tests {
 
     fn base_args() -> CombArgs {
         CombArgs {
+            workflow: CombWorkflowValue::Bars,
             csv_path: PathBuf::from("dummy.csv"),
             direction: DirectionValue::Long,
             target: "atr_tp_atr_stop".to_string(),
@@ -1886,13 +1912,13 @@ mod tests {
             report_metrics: ReportMetricsValue::Full,
             top_k: 5,
             force: false,
-            ack_new_df: false,
+            ack_source_change: false,
             feature_pairs: false,
             feature_pairs_limit: None,
             max_drawdown: 50.0,
             max_drawdown_report: None,
             min_calmar_report: None,
-            subset_pruning: false,
+            no_subset_pruning: false,
             stats_detail: StatsDetailValue::Full,
             profile_eval: EvalProfileValue::Off,
             eval_device: EvalDeviceValue::Cpu,
@@ -2099,7 +2125,12 @@ mod tests {
             );
         }
 
-        for flag in ["--enable-feature-pairs", "--enable-subset-pruning"] {
+        for flag in [
+            "--enable-feature-pairs",
+            "--enable-subset-pruning",
+            "--subset-pruning",
+            "--ack-new-df",
+        ] {
             let err = Cli::try_parse_from(["barsmith", "comb", "--csv", "dummy.csv", flag])
                 .expect_err("removed compatibility alias should not parse");
             assert!(

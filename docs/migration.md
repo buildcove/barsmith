@@ -34,7 +34,7 @@ wrappers keep production indicators in their own repositories.
 
 ## Target Surface
 
-The framework binary has no configured targets. Use a wrapper binary such as
+The target-agnostic `barsmith` binary has no configured targets. Use a wrapper binary such as
 `barsmith-example` for `atr_tp_atr_stop`, or provide a private wrapper registry
 for proprietary targets. Removed or proprietary target IDs are intentionally not
 accepted by public example binaries unless their registry defines them.

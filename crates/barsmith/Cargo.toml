@@ -2,15 +2,12 @@
 name = "barsmith"
 version = "0.1.0"
 edition = "2024"
-description = "High-performance Barsmith CLI for feature combination search."
+description = "Shared target-agnostic Barsmith CLI implementation library."
 license = "Apache-2.0"
 repository = "https://github.com/latentedge/barsmith"
 readme = "../../README.md"
 rust-version = "1.85.1"
-
-[[bin]]
-name = "barsmith"
-path = "src/main.rs"
+autobins = false
 
 [features]
 default = ["plotting"]

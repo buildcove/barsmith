@@ -1,7 +1,8 @@
 # CLI
 
 Use a wrapper binary for real target work. The public repository ships the
-sample wrapper as `barsmith-example`; the framework binary `barsmith` has no
+sample wrapper as `barsmith-example`; the official target-agnostic CLI package
+is `barsmith-cli` and its installed binary is `barsmith`. That binary has no
 configured targets by default.
 
 ```bash
@@ -18,6 +19,7 @@ Search feature combinations and write a standard run folder.
 
 ```bash
 barsmith-example comb \
+  --workflow bars \
   --csv tests/data/ohlcv_tiny.csv \
   --direction long \
   --target atr_tp_atr_stop \
@@ -33,6 +35,8 @@ barsmith-example comb \
 Important flags:
 
 - `--csv`: raw OHLCV CSV.
+- `--workflow`: `bars` for OHLCV bar-search runs. Private wrappers can route
+  other workflows before delegating to the public parser.
 - `--direction`: `long` or `short`.
 - `--target`: target id supplied by the wrapper registry.
 - `--dataset-id`: stable dataset label used in output paths.
@@ -40,10 +44,13 @@ Important flags:
 - `--max-depth`: maximum formula depth.
 - `--min-samples`: minimum eligible trades for stored combinations.
 - `--feature-pairs`: allow feature-to-feature comparisons from the target-owned catalog.
-- `--subset-pruning`: skip higher-depth combinations that contain known dead prefixes.
+- subset pruning is enabled by default; use `--no-subset-pruning` only for
+  diagnostics when validating pruning behavior.
 - `--eval-device`: `auto`, `gpu`, or `cpu` for exact count-first pruning. `auto` uses the GPU backend when available and falls back to the CPU reference path.
 - `--position-sizing contracts`: use asset and stop-distance settings for contract sizing.
 - `--stop-distance-column`: explicit risk column. The example target defaults to `atr_tp_atr_stop_risk`.
+- `--ack-source-change`: acknowledge that an existing prepared run dataset can
+  be overwritten after the input/source feature surface intentionally changed.
 
 `comb` always writes `barsmith.log` into the run folder. GPU-assisted runs log
 the selected adapter plus per-batch count-first timing so later audits can see
