@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SUITE="${BARSMITH_PERF_SUITE:-smoke}"
+SUITE="${BARSMITH_PERF_SUITE:-production-hot-path}"
 EVAL_DEVICE="${BARSMITH_EVAL_DEVICE:-auto}"
 BASELINE_SUITE="$SUITE"
 case "$BASELINE_SUITE" in
@@ -85,8 +85,8 @@ barsmith_assert_positive_integer "$WORKERS" "BARSMITH_BENCH_WORKERS"
 barsmith_assert_nonnegative_number "$MEDIAN_BUDGET" "BARSMITH_PERF_MEDIAN_BUDGET_PCT"
 barsmith_assert_nonnegative_number "$P95_BUDGET" "BARSMITH_PERF_P95_BUDGET_PCT"
 barsmith_assert_known_value "$SUITE" "BARSMITH_PERF_SUITE" \
-  smoke all combinator comb-eval comb-depth5 gpu-count-first target-generation \
-  bitset stats comb-cli results-cli strict-eval formula-eval select-validate \
+  smoke production-hot-path all combinator comb-eval comb-depth5 gpu-count-first target-generation \
+  bitset stats comb-profile comb-cli results-cli strict-eval formula-eval select-validate \
   selection-workflow
 barsmith_assert_known_value "$EVAL_DEVICE" "BARSMITH_EVAL_DEVICE" auto cpu gpu
 

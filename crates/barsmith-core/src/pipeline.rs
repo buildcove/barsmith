@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
@@ -9,6 +9,7 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
+use serde::Serialize;
 use tracing::{info, warn};
 
 use std::fs;
@@ -32,6 +33,8 @@ use sha2::{Digest, Sha256};
 
 mod reporting;
 use reporting::{log_top_formulas, log_top_results};
+
+const RUN_SUMMARY_FILE: &str = "run_summary.json";
 
 fn required_columns_for_catalog(
     config: &Config,
@@ -228,6 +231,98 @@ enum StoreMsg {
         enumerated_count: usize,
     },
     Flush,
+}
+
+#[derive(Default)]
+struct WriterTelemetry {
+    batches: AtomicU64,
+    queued_results: AtomicU64,
+    queue_wait_ms: AtomicU64,
+    persist_ms: AtomicU64,
+    s3_uploaded_files: AtomicU64,
+    s3_upload_ms: AtomicU64,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummary {
+    schema_version: u32,
+    totals: PipelineRunSummaryTotals,
+    phase_timing_seconds: PipelineRunSummaryPhaseTiming,
+    throughput_per_second: PipelineRunSummaryThroughput,
+    writer: PipelineRunSummaryWriter,
+    resources: PipelineRunSummaryResources,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummaryTotals {
+    enumerated: u64,
+    evaluated: u64,
+    stored: u64,
+    policy_skipped: u64,
+    drawdown_stopped: u64,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummaryPhaseTiming {
+    wall_clock: f64,
+    enumeration: f64,
+    filter: f64,
+    gpu_count: f64,
+    evaluation: f64,
+    writer_send: f64,
+    subset_save: f64,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummaryThroughput {
+    enumerated: Option<f64>,
+    evaluated: Option<f64>,
+    stored: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummaryWriter {
+    batches: u64,
+    queued_results: u64,
+    queue_wait_ms: u64,
+    persist_ms: u64,
+    s3_uploaded_files: u64,
+    s3_upload_ms: u64,
+}
+
+#[derive(Serialize)]
+struct PipelineRunSummaryResources {
+    process_cpu_seconds: Option<f64>,
+    process_cpu_utilization_pct: Option<f64>,
+    peak_rss_bytes: Option<u64>,
+    gpu_count_wall_share_pct: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ResourceSnapshot {
+    process_cpu_seconds: f64,
+    peak_rss_bytes: Option<u64>,
+}
+
+impl ResourceSnapshot {
+    #[cfg(unix)]
+    fn sample() -> Option<Self> {
+        let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+        let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+        if result != 0 {
+            return None;
+        }
+        let usage = unsafe { usage.assume_init() };
+        Some(Self {
+            process_cpu_seconds: timeval_seconds(usage.ru_utime) + timeval_seconds(usage.ru_stime),
+            peak_rss_bytes: peak_rss_bytes(usage.ru_maxrss),
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn sample() -> Option<Self> {
+        None
+    }
 }
 
 struct EvaluatedCombination {
@@ -926,6 +1021,7 @@ impl PermutationPipeline {
         }
 
         let start_time = Instant::now();
+        let start_resource_snapshot = ResourceSnapshot::sample();
         let mut batches_processed = 0usize;
         let mut tracker = ProgressTracker::new(&self.config);
         let mut total_enumerated: u64 = 0;
@@ -938,6 +1034,7 @@ impl PermutationPipeline {
         let mut total_gpu_count_secs: f32 = 0.0;
         let mut total_policy_skipped: u64 = 0;
         let mut total_drawdown_stopped: u64 = 0;
+        let writer_telemetry = Arc::new(WriterTelemetry::default());
         let mut timing_history: Vec<BatchTimingSnapshot> = Vec::new();
         let mut effective_batch_size = self.config.batch_size.max(1);
         let batch_tuner = if self.config.auto_batch {
@@ -1013,6 +1110,7 @@ impl PermutationPipeline {
                 let output_dir = self.config.output_dir.clone();
                 let catalog_hash = self.config.catalog_hash.clone();
                 let mut s3_uploaded_prepared = false;
+                let writer_telemetry = Arc::clone(&writer_telemetry);
                 let builder = thread::Builder::new()
                     .name("cumulative-writer".to_string())
                     // Writer owns Polars/DuckDB work; give it a generous stack.
@@ -1040,6 +1138,19 @@ impl PermutationPipeline {
                                     let writer_ingest_ms =
                                         (writer_start.elapsed().as_secs_f32() * 1000.0).round()
                                             as u64;
+                                    writer_telemetry
+                                        .batches
+                                        .fetch_add(1, AtomicOrdering::Relaxed);
+                                    writer_telemetry.queued_results.fetch_add(
+                                        combinations.len() as u64,
+                                        AtomicOrdering::Relaxed,
+                                    );
+                                    writer_telemetry
+                                        .queue_wait_ms
+                                        .fetch_add(queue_wait_ms, AtomicOrdering::Relaxed);
+                                    writer_telemetry
+                                        .persist_ms
+                                        .fetch_add(writer_ingest_ms, AtomicOrdering::Relaxed);
                                     info!(
                                         queued_results = %format_int(combinations.len() as u64),
                                         enumerated_count = %format_int(enumerated_count as u64),
@@ -1103,6 +1214,12 @@ impl PermutationPipeline {
 
                                         let total_ms =
                                             (start.elapsed().as_secs_f32() * 1000.0).round() as u64;
+                                        writer_telemetry
+                                            .s3_uploaded_files
+                                            .fetch_add(uploaded as u64, AtomicOrdering::Relaxed);
+                                        writer_telemetry
+                                            .s3_upload_ms
+                                            .fetch_add(upload_ms, AtomicOrdering::Relaxed);
                                         info!(
                                             uploaded = %format_int(uploaded as u64),
                                             s3_upload_ms = %format_int(upload_ms),
@@ -1802,6 +1919,35 @@ impl PermutationPipeline {
         }
 
         if !skip_evaluation {
+            let writer_batches = writer_telemetry.batches.load(AtomicOrdering::Relaxed);
+            let writer_queued_results = writer_telemetry
+                .queued_results
+                .load(AtomicOrdering::Relaxed);
+            let writer_queue_wait_ms = writer_telemetry.queue_wait_ms.load(AtomicOrdering::Relaxed);
+            let writer_persist_ms = writer_telemetry.persist_ms.load(AtomicOrdering::Relaxed);
+            let writer_s3_uploaded_files = writer_telemetry
+                .s3_uploaded_files
+                .load(AtomicOrdering::Relaxed);
+            let writer_s3_upload_ms = writer_telemetry.s3_upload_ms.load(AtomicOrdering::Relaxed);
+            let summary_elapsed_secs = start_time.elapsed().as_secs_f32();
+            let enumerated_rate_per_sec = rate_per_sec(total_enumerated, summary_elapsed_secs);
+            let evaluated_rate_per_sec = rate_per_sec(total_evaluated, summary_elapsed_secs);
+            let stored_rate_per_sec = rate_per_sec(writer_queued_results, summary_elapsed_secs);
+            let enumerated_per_sec = format_rate_per_sec(enumerated_rate_per_sec);
+            let evaluated_per_sec = format_rate_per_sec(evaluated_rate_per_sec);
+            let stored_per_sec = format_rate_per_sec(stored_rate_per_sec);
+            let end_resource_snapshot = ResourceSnapshot::sample();
+            let process_cpu_seconds =
+                process_cpu_delta_seconds(start_resource_snapshot, end_resource_snapshot);
+            let process_cpu_utilization_pct =
+                process_cpu_utilization(process_cpu_seconds, summary_elapsed_secs);
+            let peak_rss_bytes = end_resource_snapshot.and_then(|snapshot| snapshot.peak_rss_bytes);
+            let gpu_count_wall_share_pct =
+                wall_time_share(total_gpu_count_secs, summary_elapsed_secs);
+            let process_cpu_time = format_optional_seconds(process_cpu_seconds);
+            let process_cpu_utilization = format_optional_percent(process_cpu_utilization_pct);
+            let peak_rss = format_optional_bytes(peak_rss_bytes);
+            let gpu_count_wall_share = format_optional_percent(gpu_count_wall_share_pct);
             if verbose {
                 let mut buffer = String::new();
                 let _ = writeln!(buffer, "Evaluation summary (this run):");
@@ -1839,6 +1985,28 @@ impl PermutationPipeline {
                     format_duration(total_ingest_secs),
                     format_duration(total_subset_save_secs),
                 );
+                let _ = writeln!(
+                    buffer,
+                    "   Throughput: enumerated={}, evaluated={}, stored={}",
+                    enumerated_per_sec, evaluated_per_sec, stored_per_sec,
+                );
+                if writer_batches > 0 {
+                    let _ = writeln!(
+                        buffer,
+                        "   Writer timing: batches={}, queued_results={}, writer_queue_wait_ms={}, writer_persist_ms={}, writer_s3_upload_ms={} (files={})",
+                        format_int(writer_batches as u128),
+                        format_int(writer_queued_results as u128),
+                        format_int(writer_queue_wait_ms as u128),
+                        format_int(writer_persist_ms as u128),
+                        format_int(writer_s3_upload_ms as u128),
+                        format_int(writer_s3_uploaded_files as u128),
+                    );
+                }
+                let _ = writeln!(
+                    buffer,
+                    "   Resource telemetry: process_cpu_time={}, process_cpu_utilization={}, peak_rss={}, gpu_count_wall_share={}",
+                    process_cpu_time, process_cpu_utilization, peak_rss, gpu_count_wall_share,
+                );
                 info!("{}", buffer);
             } else {
                 info!(
@@ -1851,9 +2019,67 @@ impl PermutationPipeline {
                     gpu_count_secs = %format_duration(total_gpu_count_secs),
                     eval_secs = %format_duration(total_eval_secs),
                     ingest_secs = %format_duration(total_ingest_secs),
+                    enumerated_per_sec = %enumerated_per_sec,
+                    evaluated_per_sec = %evaluated_per_sec,
+                    stored_per_sec = %stored_per_sec,
+                    writer_batches = %format_int(writer_batches as u128),
+                    writer_queued_results = %format_int(writer_queued_results as u128),
+                    writer_queue_wait_ms = %format_int(writer_queue_wait_ms as u128),
+                    writer_persist_ms = %format_int(writer_persist_ms as u128),
+                    writer_s3_upload_ms = %format_int(writer_s3_upload_ms as u128),
+                    writer_s3_uploaded_files = %format_int(writer_s3_uploaded_files as u128),
+                    process_cpu_time = %process_cpu_time,
+                    process_cpu_utilization = %process_cpu_utilization,
+                    peak_rss = %peak_rss,
+                    gpu_count_wall_share = %gpu_count_wall_share,
                     "Evaluation summary"
                 );
             }
+            let run_summary = PipelineRunSummary {
+                schema_version: 1,
+                totals: PipelineRunSummaryTotals {
+                    enumerated: total_enumerated,
+                    evaluated: total_evaluated,
+                    stored: writer_queued_results,
+                    policy_skipped: total_policy_skipped,
+                    drawdown_stopped: total_drawdown_stopped,
+                },
+                phase_timing_seconds: PipelineRunSummaryPhaseTiming {
+                    wall_clock: summary_elapsed_secs as f64,
+                    enumeration: total_enum_secs as f64,
+                    filter: total_filter_secs as f64,
+                    gpu_count: total_gpu_count_secs as f64,
+                    evaluation: total_eval_secs as f64,
+                    writer_send: total_ingest_secs as f64,
+                    subset_save: total_subset_save_secs as f64,
+                },
+                throughput_per_second: PipelineRunSummaryThroughput {
+                    enumerated: enumerated_rate_per_sec,
+                    evaluated: evaluated_rate_per_sec,
+                    stored: stored_rate_per_sec,
+                },
+                writer: PipelineRunSummaryWriter {
+                    batches: writer_batches,
+                    queued_results: writer_queued_results,
+                    queue_wait_ms: writer_queue_wait_ms,
+                    persist_ms: writer_persist_ms,
+                    s3_uploaded_files: writer_s3_uploaded_files,
+                    s3_upload_ms: writer_s3_upload_ms,
+                },
+                resources: PipelineRunSummaryResources {
+                    process_cpu_seconds,
+                    process_cpu_utilization_pct,
+                    peak_rss_bytes,
+                    gpu_count_wall_share_pct,
+                },
+            };
+            let run_summary_path = self.config.output_dir.join(RUN_SUMMARY_FILE);
+            crate::artifact_io::write_json_pretty(&run_summary_path, &run_summary)
+                .with_context(|| format!("failed to write {}", run_summary_path.display()))?;
+            info!(
+                path = %run_summary_path.display(),
+                "Run summary artifact written"
+            );
         }
 
         let total_elapsed = start_time.elapsed().as_secs_f32();
@@ -2128,6 +2354,145 @@ fn format_duration(seconds: f32) -> String {
     } else {
         format!("{s}s", s = secs)
     }
+}
+
+fn rate_per_sec(count: u64, elapsed_secs: f32) -> Option<f64> {
+    if !elapsed_secs.is_finite() || elapsed_secs <= 0.0 {
+        return None;
+    }
+    let rate = count as f64 / elapsed_secs as f64;
+    if !rate.is_finite() || rate < 0.0 {
+        None
+    } else {
+        Some(rate)
+    }
+}
+
+fn format_rate_per_sec(rate: Option<f64>) -> String {
+    let Some(rate) = rate else {
+        return "unknown/s".to_string();
+    };
+    if rate >= 100.0 {
+        format!("{}/s", format_int(rate.round() as u128))
+    } else if rate >= 10.0 {
+        format!("{rate:.1}/s")
+    } else {
+        format!("{rate:.2}/s")
+    }
+}
+
+fn process_cpu_delta_seconds(
+    start: Option<ResourceSnapshot>,
+    end: Option<ResourceSnapshot>,
+) -> Option<f64> {
+    let start = start?;
+    let end = end?;
+    let delta = end.process_cpu_seconds - start.process_cpu_seconds;
+    if delta.is_finite() && delta >= 0.0 {
+        Some(delta)
+    } else {
+        None
+    }
+}
+
+fn process_cpu_utilization(process_cpu_seconds: Option<f64>, elapsed_secs: f32) -> Option<f64> {
+    let elapsed_secs = elapsed_secs as f64;
+    let process_cpu_seconds = process_cpu_seconds?;
+    if !elapsed_secs.is_finite() || elapsed_secs <= 0.0 {
+        return None;
+    }
+    let utilization = process_cpu_seconds / elapsed_secs * 100.0;
+    if utilization.is_finite() && utilization >= 0.0 {
+        Some(utilization)
+    } else {
+        None
+    }
+}
+
+fn wall_time_share(stage_secs: f32, elapsed_secs: f32) -> Option<f64> {
+    if !stage_secs.is_finite() || stage_secs < 0.0 {
+        return None;
+    }
+    let elapsed_secs = elapsed_secs as f64;
+    if !elapsed_secs.is_finite() || elapsed_secs <= 0.0 {
+        return None;
+    }
+    let share = stage_secs as f64 / elapsed_secs * 100.0;
+    if share.is_finite() && share >= 0.0 {
+        Some(share)
+    } else {
+        None
+    }
+}
+
+fn format_optional_seconds(seconds: Option<f64>) -> String {
+    let Some(seconds) = seconds else {
+        return "unavailable".to_string();
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return "unavailable".to_string();
+    }
+    if seconds >= 100.0 {
+        format!("{}s", seconds.round() as u64)
+    } else {
+        format!("{seconds:.3}s")
+    }
+}
+
+fn format_optional_percent(percent: Option<f64>) -> String {
+    let Some(percent) = percent else {
+        return "unavailable".to_string();
+    };
+    if !percent.is_finite() || percent < 0.0 {
+        return "unavailable".to_string();
+    }
+    if percent >= 100.0 {
+        format!("{percent:.1}%")
+    } else {
+        format!("{percent:.2}%")
+    }
+}
+
+fn format_optional_bytes(bytes: Option<u64>) -> String {
+    let Some(bytes) = bytes else {
+        return "unavailable".to_string();
+    };
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let bytes = bytes as f64;
+    if bytes >= GIB {
+        format!("{:.2} GiB", bytes / GIB)
+    } else if bytes >= MIB {
+        format!("{:.1} MiB", bytes / MIB)
+    } else if bytes >= KIB {
+        format!("{:.1} KiB", bytes / KIB)
+    } else {
+        format!("{} B", bytes as u64)
+    }
+}
+
+#[cfg(unix)]
+fn timeval_seconds(value: libc::timeval) -> f64 {
+    value.tv_sec as f64 + value.tv_usec as f64 / 1_000_000.0
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn peak_rss_bytes(raw_max_rss: libc::c_long) -> Option<u64> {
+    u64::try_from(raw_max_rss).ok()?.checked_mul(1024)
+}
+
+#[cfg(target_os = "macos")]
+fn peak_rss_bytes(raw_max_rss: libc::c_long) -> Option<u64> {
+    u64::try_from(raw_max_rss).ok()
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "linux", target_os = "android", target_os = "macos"))
+))]
+fn peak_rss_bytes(_raw_max_rss: libc::c_long) -> Option<u64> {
+    None
 }
 
 fn log_target_stats(target_name: &str, ctx: &EvaluationContext) {
@@ -2606,6 +2971,42 @@ mod tests {
 
         assert_eq!(evaluated, vec![(0, 0), (2, 2), (3, 3), (5, 5)]);
         Ok(())
+    }
+
+    #[test]
+    fn resource_summary_helpers_handle_valid_and_unavailable_values() {
+        let start = ResourceSnapshot {
+            process_cpu_seconds: 10.0,
+            peak_rss_bytes: Some(128 * 1024 * 1024),
+        };
+        let end = ResourceSnapshot {
+            process_cpu_seconds: 15.5,
+            peak_rss_bytes: Some(256 * 1024 * 1024),
+        };
+
+        let cpu_delta = process_cpu_delta_seconds(Some(start), Some(end));
+        assert_eq!(format_optional_seconds(cpu_delta), "5.500s");
+        assert_eq!(
+            format_optional_percent(process_cpu_utilization(cpu_delta, 2.0)),
+            "275.0%"
+        );
+        assert_eq!(
+            format_optional_percent(wall_time_share(0.25, 2.0)),
+            "12.50%"
+        );
+        assert_eq!(format_optional_bytes(end.peak_rss_bytes), "256.0 MiB");
+
+        assert_eq!(
+            process_cpu_delta_seconds(Some(end), Some(start)),
+            None,
+            "resource counters should fail closed when samples move backward"
+        );
+        assert_eq!(
+            format_optional_percent(wall_time_share(1.0, 0.0)),
+            "unavailable"
+        );
+        assert_eq!(format_optional_seconds(None), "unavailable");
+        assert_eq!(format_optional_bytes(None), "unavailable");
     }
 
     fn dummy_config(target: &str, direction: Direction) -> Config {

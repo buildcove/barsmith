@@ -22,9 +22,9 @@ pub enum Command {
 
 #[derive(Args, Debug, Clone)]
 pub struct RunArgs {
-    /// Suite to run: smoke, all, combinator, comb-eval, comb-depth5,
-    /// gpu-count-first, target-generation, bitset, stats, comb-cli, results-cli,
-    /// strict-eval, or select-validate.
+    /// Suite to run: smoke, production-hot-path, all, combinator, comb-eval,
+    /// comb-profile, comb-depth5, gpu-count-first, target-generation, bitset,
+    /// stats, comb-cli, results-cli, strict-eval, or select-validate.
     /// target-generation requires --features target-generation.
     #[arg(long = "suite", default_value = "smoke")]
     pub suite: String,

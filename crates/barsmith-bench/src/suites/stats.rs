@@ -48,9 +48,9 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
                 fixture_sha256: None,
                 command: None,
                 iterations_per_sample: 1_024,
-                regression_policy: RegressionPolicy::ReviewOnly,
+                regression_policy: RegressionPolicy::HardGate,
                 notes: vec![
-                    "Exercises normal core no-stacking contract evaluation without the drawdown-stop shortcut. This stays review-only until maintainers explicitly promote it to a hard gate."
+                    "Exercises normal core no-stacking contract evaluation without the drawdown-stop shortcut. This is a production search hot path and is enforced by the refreshed same-machine baseline."
                         .to_string(),
                 ],
             },
@@ -71,9 +71,9 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
                 fixture_sha256: None,
                 command: None,
                 iterations_per_sample: 256,
-                regression_policy: RegressionPolicy::ReviewOnly,
+                regression_policy: RegressionPolicy::HardGate,
                 notes: vec![
-                    "Exercises full-detail no-stacking contract evaluation, including RR/risk collection and percentile metrics. This stays review-only until maintainers explicitly promote it to a hard gate."
+                    "Exercises full-detail no-stacking contract evaluation, including RR/risk collection and percentile metrics. This is a production report hot path and is enforced by the refreshed same-machine baseline."
                         .to_string(),
                 ],
             },
@@ -93,9 +93,9 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
                 fixture_sha256: None,
                 command: None,
                 iterations_per_sample: 1_024,
-                regression_policy: RegressionPolicy::ReviewOnly,
+                regression_policy: RegressionPolicy::HardGate,
                 notes: vec![
-                    "Exercises normal core stacking contract evaluation. This stays review-only until maintainers explicitly promote it to a hard gate."
+                    "Exercises normal core stacking contract evaluation. This is a production search hot path and is enforced by the refreshed same-machine baseline."
                         .to_string(),
                 ],
             },
@@ -115,9 +115,9 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
                 fixture_sha256: None,
                 command: None,
                 iterations_per_sample: 256,
-                regression_policy: RegressionPolicy::ReviewOnly,
+                regression_policy: RegressionPolicy::HardGate,
                 notes: vec![
-                    "Exercises full-detail stacking contract evaluation, including RR/risk collection and percentile metrics. This stays review-only until maintainers explicitly promote it to a hard gate."
+                    "Exercises full-detail stacking contract evaluation, including RR/risk collection and percentile metrics. This is a production report hot path and is enforced by the refreshed same-machine baseline."
                         .to_string(),
                 ],
             },
@@ -138,7 +138,7 @@ pub fn run(args: &RunArgs) -> Result<Vec<BenchmarkResult>> {
                 fixture_sha256: None,
                 command: None,
                 iterations_per_sample: 8_192,
-                regression_policy: RegressionPolicy::ReviewOnly,
+                regression_policy: RegressionPolicy::HardGate,
                 notes: vec![
                     "Exercises the comb search shortcut that stops core no-stacking contract evaluation after the max-drawdown storage gate is already breached."
                         .to_string(),

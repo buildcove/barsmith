@@ -492,6 +492,7 @@ dependencies = [
  "duckdb",
  "hex",
  "itertools",
+ "libc",
  "once_cell",
  "polars",
  "polars-io",

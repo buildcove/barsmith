@@ -69,6 +69,86 @@ impl BenchmarkCombSearch {
         self.scan_checksum_from(0, combinations)
     }
 
+    pub fn enumerate_checksum(&self, combinations: usize) -> usize {
+        let mut iter = SeekableIndexIterator::starting_at(
+            self.feature_count,
+            self.max_depth,
+            self.depth_start_offset(self.max_depth),
+        );
+        let mut checksum = 0usize;
+        let mut observed = 0usize;
+
+        while observed < combinations {
+            let Some(indices) = iter.next() else {
+                break;
+            };
+            checksum = checksum.wrapping_add(indices.len());
+            for (position, index) in indices.iter().enumerate() {
+                checksum = checksum.wrapping_add(index.rotate_left((position % 8) as u32));
+            }
+            observed += 1;
+        }
+
+        black_box(checksum ^ observed)
+    }
+
+    pub fn support_order_checksum(&self, combinations: usize) -> usize {
+        let mut iter = SeekableIndexIterator::starting_at(
+            self.feature_count,
+            self.max_depth,
+            self.depth_start_offset(self.max_depth),
+        );
+        let mut checksum = 0usize;
+        let mut observed = 0usize;
+
+        while observed < combinations {
+            let Some(indices) = iter.next() else {
+                break;
+            };
+            let mut masks: smallvec::SmallVec<[&BitsetMask; 8]> =
+                indices.iter().map(|&idx| &self.bitsets[idx]).collect();
+            sort_bitsets_by_support(masks.as_mut_slice());
+            for (position, mask) in masks.iter().enumerate() {
+                checksum = checksum.wrapping_add(mask.support.rotate_left((position % 8) as u32));
+            }
+            observed += 1;
+        }
+
+        black_box(checksum ^ observed)
+    }
+
+    pub fn count_first_checksum(&self, combinations: usize) -> usize {
+        let mut iter = SeekableIndexIterator::starting_at(
+            self.feature_count,
+            self.max_depth,
+            self.depth_start_offset(self.max_depth),
+        );
+        let mut checksum = 0usize;
+        let mut observed = 0usize;
+
+        while observed < combinations {
+            let Some(indices) = iter.next() else {
+                break;
+            };
+            let mut masks: smallvec::SmallVec<[&BitsetMask; 8]> =
+                indices.iter().map(|&idx| &self.bitsets[idx]).collect();
+            sort_bitsets_by_support(masks.as_mut_slice());
+            let count = count_bitsets_until_min_gated(
+                &masks,
+                self.rows,
+                Some(&self.trade_gate),
+                self.min_support,
+            );
+            checksum = checksum
+                .wrapping_add(count.count.mask_hits)
+                .wrapping_add(count.count.gated_hits.rotate_left(7))
+                .wrapping_add(usize::from(count.reached_min));
+            observed += 1;
+        }
+
+        black_box(checksum ^ observed)
+    }
+
     pub fn scan_checksum_from(&self, start_offset: u128, combinations: usize) -> usize {
         let mut iter =
             SeekableIndexIterator::starting_at(self.feature_count, self.max_depth, start_offset);

@@ -89,6 +89,19 @@ Fast local gate:
 scripts/performance_gate.sh
 ```
 
+The default gate runs the `production-hot-path` suite. It covers the stable
+depth-5 combination path, phase-level comb attribution, and production
+statistics/equity rows. GPU count-first pruning remains a required dedicated
+gate with `BARSMITH_PERF_SUITE=gpu-count-first`; keeping it separate avoids
+mixing GPU timing with preceding CPU-heavy benchmark rows. The older aggregate
+`smoke` suite remains available for explicit diagnostics with
+`BARSMITH_PERF_SUITE=smoke`, but it is not the default because it mixes short
+microbenchmarks that can be overly sensitive to transient laptop UI or system
+load. Treat a broad smoke failure as a signal to rerun on a quieter machine and
+then run the targeted gates below before attributing the result to source code.
+Do not promote a new baseline from a noisy smoke comparison unless the
+production hot-path gates support the same conclusion.
+
 CLI benchmark suites use the public `barsmith-example` wrapper by default
 because the target-agnostic `barsmith` binary intentionally has no built-in targets. Private
 wrappers can be measured by setting `BARSMITH_CLI_BIN` to the built binary.
@@ -118,17 +131,75 @@ Targeted suites:
 
 ```bash
 BARSMITH_PERF_SUITE=comb-depth5 scripts/performance_gate.sh
+BARSMITH_PERF_SUITE=comb-profile scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=gpu-count-first scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=stats scripts/performance_gate.sh
+BARSMITH_PERF_SUITE=smoke scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=select-validate scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=target-generation scripts/performance_gate.sh
 BARSMITH_PERF_SUITE=comb-cli BARSMITH_EVAL_DEVICE=gpu scripts/performance_gate.sh
 ```
 
-Use `gpu-count-first` as the hard GPU regression gate. `comb-cli` with
+Use `comb-profile` when you need filesystem-free attribution for the public
+comb hot path. It splits depth-5 synthetic search work into enumeration,
+support-order sorting, CPU count-first support rejection, and accepted-candidate
+gated scan rows. Use `gpu-count-first` as the hard GPU regression gate. `comb-cli` with
 `BARSMITH_EVAL_DEVICE=gpu` is useful for end-to-end integration evidence, but
 the default tiny fixture can be noisy because fixed GPU startup and readback
 costs dominate the run.
+
+Long comb runs also log aggregate writer telemetry in the final evaluation
+summary. The summary includes throughput for enumerated combinations, evaluated
+candidate formulas, and stored rows per second. `ingest` is the evaluator-side
+time spent sending batches to the writer channel; `writer_queue_wait_ms` is time
+batches spent waiting before the writer began persistence; `writer_persist_ms`
+is the writer-owned Parquet/DuckDB time; and `writer_s3_upload_ms` is optional
+per-batch upload time. Use these fields to decide whether the next bottleneck is
+evaluation, channel backpressure, local storage, or remote artifact upload
+before changing batch size or writer logic.
+
+The same summary also includes process resource telemetry when the platform
+exposes it. `process_cpu_time` is the process user+system CPU consumed during
+the comb run, `process_cpu_utilization` is that CPU time divided by run wall
+time and can exceed 100% when multiple cores are active, and `peak_rss` is the
+process peak resident set size reported by the operating system.
+`gpu_count_wall_share` is the share of run wall time spent in Barsmith's GPU
+count-first stage; it is a portable stage-timing proxy, not hardware GPU
+occupancy. These values are run-level diagnostics, not formula metrics; use
+them to compare official workloads and to set memory-aware batch-size ceilings.
+The same values are also persisted as numeric fields in `run_summary.json`
+inside the run output directory so long official runs can be compared without
+scraping `barsmith.log`.
+
+### Official Workload Telemetry
+
+Treat `run_summary.json` as the official run-level performance artifact for a
+production-shaped comb command. Keep the command, dataset, target, feature
+policy, batch size, evaluation device, and run identity stable when comparing
+before and after code changes. Synthetic benchmark gates still prove hot-path
+regressions, but official workload comparisons should use the persisted summary
+because it captures real survivor ratios, writer behavior, and peak memory.
+
+Recommended capture workflow:
+
+1. Run the representative command with the intended `--batch-size`,
+   `--eval-device`, target, dataset, and run ID.
+2. Archive the run directory or record its artifact path in the implementation
+   report.
+3. Read `run_summary.json` and compare `throughput_per_second`,
+   `phase_timing_seconds`, `writer`, and `resources` against the previous run.
+4. Promote a new official baseline only when formula outputs, resume identity,
+   and benchmark gates also pass.
+
+For batch-size tuning, use `resources.peak_rss_bytes` as the hard memory signal.
+Increase batch size only when peak RSS leaves comfortable headroom for the OS,
+the GPU driver, the writer, and any concurrently running validation tools. On
+developer laptops, keep at least 20-30% physical memory free during official
+runs. If `peak_rss` approaches that ceiling, reduce `--batch-size` or
+`BARSMITH_GPU_CHUNK_COMBOS` before changing evaluator logic. If
+`writer_queue_wait_ms` grows while CPU utilization is low, storage is likely the
+next bottleneck; if CPU utilization is high and writer timing is small, focus on
+survivor evaluation instead.
 
 Set `BARSMITH_PERF_BASELINE` to compare against a same-machine baseline:
 
@@ -151,8 +222,8 @@ per-suite baseline is absent. For example, `comb-depth5` can compare against
 `baseline.json`. In that subset mode the gate compares only matching benchmark
 rows and still enforces the normal regression budget for those rows.
 
-The `stats` suite also includes review-only rows for evaluator paths that were
-added after the current accepted baseline:
+The `stats` suite hard-gates all production evaluator rows that official
+searches depend on:
 
 - `search-core-no-stacking-65536x1024` covers the normal core/no-stacking
   contract evaluator without the drawdown-stop shortcut.
@@ -162,10 +233,14 @@ added after the current accepted baseline:
   evaluation.
 - `search-full-stacking-65536x256` covers full-detail stacking contract
   evaluation, including RR/risk collection and percentile metrics.
+- `search-drawdown-stop-65536x8192` covers the max-drawdown early-stop path
+  used by storage-gated comb searches.
 
-They remain review-only until the next intentional baseline refresh adds
-same-machine baseline rows; after that refresh they should be promoted to hard
-gates.
+These rows were promoted after a clean same-machine baseline refresh, so a
+future evaluator regression fails the gate instead of only requesting manual
+review. If one of these rows changes workload identity intentionally, refresh
+the same-machine baseline as a reviewed baseline-promotion step and record why
+the new workload identity is comparable.
 
 Each benchmark report also records workload identity: command line, fixture
 path, fixture size and SHA-256, synthetic workload parameters, device mode,
