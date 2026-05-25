@@ -8,7 +8,7 @@ use tracing::{info, warn};
 use crate::bitset::BitsetCatalog;
 use crate::combinator::IndexCombination;
 use crate::config::EvalDevice;
-use crate::device::{GpuCountBatch, GpuCountFirstEngine};
+use crate::device::{GpuCountFirstEngine, GpuSupportBatch};
 use crate::stats::{EvaluationContext, StatSummary};
 
 use super::batch_stage::PreparedCombinationBatch;
@@ -102,7 +102,7 @@ pub(super) fn initialize_gpu_count_first(
 
 pub(super) struct GpuCountFirstResponse {
     pub(super) batch: PreparedCombinationBatch,
-    pub(super) result: std::result::Result<GpuCountBatch, String>,
+    pub(super) result: std::result::Result<GpuSupportBatch, String>,
     pub(super) elapsed_secs: f32,
 }
 
@@ -183,7 +183,7 @@ impl GpuUnderMinProofs {
 
 pub(super) fn apply_gpu_count_first_result(
     batch: &[IndexCombination],
-    result: &GpuCountBatch,
+    result: &GpuSupportBatch,
     elapsed_secs: f32,
     min_sample_size: usize,
     gpu_under_min: &mut GpuUnderMinProofs,
@@ -197,11 +197,10 @@ pub(super) fn apply_gpu_count_first_result(
     let gpu_total_ms = (elapsed_secs * 1000.0).round() as u64;
     gpu_under_min.reset_for_batch(batch.len());
     let mut rejected = 0usize;
-    for (position, count) in result.positions.iter().zip(result.counts.iter()) {
-        if count.gated_hits < min_sample_size {
+    for (position, &support_hits) in result.positions.iter().zip(result.support_hits.iter()) {
+        if support_hits < min_sample_size {
             let position = *position as usize;
-            let mut stat = StatSummary::under_min(batch[position].len(), count.gated_hits);
-            stat.mask_hits = count.mask_hits;
+            let stat = StatSummary::under_min(batch[position].len(), support_hits);
             gpu_under_min.push(position, stat);
             rejected += 1;
         }
@@ -251,7 +250,7 @@ impl GpuCountFirstWorker {
                 while let Ok(batch) = request_rx.recv() {
                     let started = Instant::now();
                     let result = engine
-                        .count_batch(batch.batch(), batch.prune_flags())
+                        .count_support_batch(batch.batch(), batch.prune_flags())
                         .map_err(|error| format!("{error:#}"));
                     let response = GpuCountFirstResponse {
                         batch,
@@ -314,25 +313,16 @@ impl Drop for GpuCountFirstWorker {
 mod tests {
     use smallvec::smallvec;
 
-    use crate::device::{DeviceCount, GpuBatchMetrics, GpuCountBatch};
+    use crate::device::{GpuBatchMetrics, GpuSupportBatch};
 
     use super::*;
 
     #[test]
     fn gpu_result_application_records_under_min_stats_and_telemetry() {
         let batch = vec![smallvec![1usize, 2], smallvec![3], smallvec![4, 5, 6]];
-        let result = GpuCountBatch {
+        let result = GpuSupportBatch {
             positions: vec![0, 2],
-            counts: vec![
-                DeviceCount {
-                    mask_hits: 11,
-                    gated_hits: 3,
-                },
-                DeviceCount {
-                    mask_hits: 29,
-                    gated_hits: 8,
-                },
-            ],
+            support_hits: vec![3, 8],
             metrics: GpuBatchMetrics {
                 chunks: 1,
                 device_combos: 2,
@@ -340,7 +330,7 @@ mod tests {
                 invocations: 512,
                 words_per_mask: 2,
                 upload_bytes: 128,
-                output_bytes: 64,
+                output_bytes: 8,
                 buffer_reuse_hits: 1,
                 buffer_reallocations: 0,
                 pack_ms: 2,
@@ -377,7 +367,7 @@ mod tests {
             .get(0)
             .expect("position 0 should be rejected by GPU count-first");
         assert_eq!(rejected.total_bars, 3);
-        assert_eq!(rejected.mask_hits, 11);
+        assert_eq!(rejected.mask_hits, 3);
         assert!(gpu_under_min.get(1).is_none());
         assert!(gpu_under_min.get(2).is_none());
 
