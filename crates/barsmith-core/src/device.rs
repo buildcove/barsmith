@@ -113,7 +113,23 @@ mod gpu {
             gate: Option<&BitsetMask>,
             max_len: usize,
         ) -> Result<Self> {
-            if catalog.masks().is_empty() {
+            Self::new_from_word_slices(
+                catalog.masks().iter().map(|mask| mask.words.as_slice()),
+                gate.map(|mask| mask.words.as_slice()),
+                max_len,
+            )
+        }
+
+        pub(crate) fn new_from_word_slices<'a, M>(
+            masks: M,
+            gate_words: Option<&[u64]>,
+            max_len: usize,
+        ) -> Result<Self>
+        where
+            M: IntoIterator<Item = &'a [u64]>,
+        {
+            let mask_words = masks.into_iter().collect::<Vec<_>>();
+            if mask_words.is_empty() {
                 return Err(anyhow!(
                     "GPU count-first requires a non-empty bitset catalog"
                 ));
@@ -121,7 +137,7 @@ mod gpu {
             if max_len == 0 {
                 return Err(anyhow!("GPU count-first requires at least one input row"));
             }
-            pollster::block_on(Self::new_async(catalog, gate, max_len))
+            pollster::block_on(Self::new_async(&mask_words, gate_words, max_len))
         }
 
         pub(crate) fn adapter_name(&self) -> &str {
@@ -242,8 +258,8 @@ mod gpu {
         }
 
         async fn new_async(
-            catalog: &BitsetCatalog,
-            gate: Option<&BitsetMask>,
+            mask_words: &[&[u64]],
+            gate_words: Option<&[u64]>,
             max_len: usize,
         ) -> Result<Self> {
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -269,15 +285,15 @@ mod gpu {
 
             let words_per_mask = max_len.div_ceil(64);
             let mut masks_u32 =
-                Vec::with_capacity(catalog.masks().len() * words_per_mask.saturating_mul(2));
-            for mask in catalog.masks() {
+                Vec::with_capacity(mask_words.len() * words_per_mask.saturating_mul(2));
+            for words in mask_words {
                 for word_index in 0..words_per_mask {
-                    let word = mask.words.get(word_index).copied().unwrap_or(0);
+                    let word = words.get(word_index).copied().unwrap_or(0);
                     masks_u32.push(word as u32);
                     masks_u32.push((word >> 32) as u32);
                 }
             }
-            let gate_u32 = pack_gate(gate, words_per_mask);
+            let gate_u32 = pack_gate(gate_words, words_per_mask);
             let (last_lo_mask, last_hi_mask) = last_word_masks(max_len);
 
             let masks_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -349,7 +365,7 @@ mod gpu {
                 words_per_mask,
                 last_lo_mask,
                 last_hi_mask,
-                has_gate: gate.is_some(),
+                has_gate: gate_words.is_some(),
                 chunk_combos,
                 adapter_name,
                 backend,
@@ -631,11 +647,11 @@ mod gpu {
         }
     }
 
-    fn pack_gate(gate: Option<&BitsetMask>, words_per_mask: usize) -> Vec<u32> {
+    fn pack_gate(gate_words: Option<&[u64]>, words_per_mask: usize) -> Vec<u32> {
         let mut gate_u32 = Vec::with_capacity(words_per_mask * 2);
         for word_index in 0..words_per_mask {
-            let word = gate
-                .and_then(|gate| gate.words.get(word_index).copied())
+            let word = gate_words
+                .and_then(|words| words.get(word_index).copied())
                 .unwrap_or(0);
             gate_u32.push(word as u32);
             gate_u32.push((word >> 32) as u32);
@@ -767,6 +783,19 @@ impl GpuCountFirstEngine {
         _gate: Option<&BitsetMask>,
         _max_len: usize,
     ) -> Result<Self> {
+        Err(anyhow!(
+            "Barsmith was built without the `gpu` feature; rebuild with barsmith-core/gpu"
+        ))
+    }
+
+    pub(crate) fn new_from_word_slices<'a, M>(
+        _masks: M,
+        _gate_words: Option<&[u64]>,
+        _max_len: usize,
+    ) -> Result<Self>
+    where
+        M: IntoIterator<Item = &'a [u64]>,
+    {
         Err(anyhow!(
             "Barsmith was built without the `gpu` feature; rebuild with barsmith-core/gpu"
         ))

@@ -1,6 +1,5 @@
 use anyhow::Result;
 
-use crate::bitset::{BitsetCatalog, BitsetMask};
 use crate::combinator::IndexCombination;
 use crate::device::GpuCountFirstEngine;
 use crate::search_runtime::RuntimeMaskSet;
@@ -46,8 +45,11 @@ pub struct RuntimeGpuBatchMetrics {
 
 impl RuntimeGpuCountFirstEngine {
     pub fn new(masks: &RuntimeMaskSet) -> Result<Self> {
-        let catalog = runtime_catalog(masks);
-        let inner = GpuCountFirstEngine::new(&catalog, None, masks.row_count())?;
+        let inner = GpuCountFirstEngine::new_from_word_slices(
+            masks.masks().iter().map(|mask| mask.words()),
+            None,
+            masks.row_count(),
+        )?;
         Ok(Self { inner })
     }
 
@@ -102,16 +104,47 @@ impl RuntimeGpuCountFirstEngine {
     }
 }
 
-fn runtime_catalog(masks: &RuntimeMaskSet) -> BitsetCatalog {
-    let bitsets = masks
-        .masks()
-        .iter()
-        .map(|mask| {
-            BitsetMask::from_runtime_words(mask.words().to_vec(), mask.len(), mask.support())
-        })
-        .collect::<Vec<_>>();
-    let name_to_index = (0..bitsets.len())
-        .map(|idx| (idx.to_string(), idx))
-        .collect();
-    BitsetCatalog::new(bitsets, name_to_index)
+#[cfg(all(test, feature = "gpu"))]
+mod tests {
+    use crate::combinator::IndexCombination;
+    use crate::search_runtime::{RuntimeBitsetMask, RuntimeGpuCountFirstEngine, RuntimeMaskSet};
+
+    #[test]
+    fn runtime_gpu_count_first_initializes_from_borrowed_masks() {
+        let masks = RuntimeMaskSet::new(
+            vec![
+                RuntimeBitsetMask::from_bool_iter((0..130).map(|idx| idx % 2 == 0)),
+                RuntimeBitsetMask::from_bool_iter((0..130).map(|idx| idx % 3 != 0)),
+                RuntimeBitsetMask::from_bool_iter((0..130).map(|idx| idx % 5 != 1)),
+            ],
+            130,
+        )
+        .expect("valid runtime masks");
+        let mut engine = match RuntimeGpuCountFirstEngine::new(&masks) {
+            Ok(engine) => engine,
+            Err(error) => {
+                eprintln!(
+                    "skipping runtime GPU parity test because no adapter is available: {error:#}"
+                );
+                return;
+            }
+        };
+
+        let batch = vec![
+            IndexCombination::from_vec(vec![0, 1]),
+            IndexCombination::from_vec(vec![0, 2]),
+            IndexCombination::from_vec(vec![0, 1, 2]),
+        ];
+        let flags = vec![0_u8; batch.len()];
+        let result = engine
+            .count_batch(&batch, &flags)
+            .expect("runtime GPU count-first should complete");
+
+        assert_eq!(result.counts.len(), batch.len());
+        for (combo, gpu) in batch.iter().zip(result.counts.iter()) {
+            let cpu_count = masks.intersection_count(combo);
+            assert_eq!(gpu.mask_hits, cpu_count);
+            assert_eq!(gpu.gated_hits, cpu_count);
+        }
+    }
 }
