@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -8,10 +9,7 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
 
-    println!(
-        "cargo:rerun-if-changed={}",
-        repo_root.join(".git/HEAD").display()
-    );
+    emit_git_rerun_directives(&repo_root);
 
     if let Some(sha) = git_output(&repo_root, &["rev-parse", "--short=12", "HEAD"]) {
         println!("cargo:rustc-env=BARSMITH_GIT_SHA={sha}");
@@ -28,6 +26,50 @@ fn main() {
         .map(|status| !status.success())
         .unwrap_or(true);
     println!("cargo:rustc-env=BARSMITH_GIT_DIRTY={dirty}");
+}
+
+fn emit_git_rerun_directives(repo_root: &Path) {
+    let Some(git_dir) = git_dir(repo_root) else {
+        return;
+    };
+    let head_path = git_dir.join("HEAD");
+    println!("cargo:rerun-if-changed={}", head_path.display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        git_dir.join("packed-refs").display()
+    );
+    println!("cargo:rerun-if-changed={}", git_dir.join("index").display());
+
+    if let Some(ref_path) = current_head_ref(&head_path) {
+        println!(
+            "cargo:rerun-if-changed={}",
+            git_dir.join(ref_path).display()
+        );
+    }
+}
+
+fn git_dir(repo_root: &Path) -> Option<PathBuf> {
+    let dot_git = repo_root.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+
+    let git_file = fs::read_to_string(&dot_git).ok()?;
+    let path = git_file.trim().strip_prefix("gitdir:")?.trim();
+    let path = PathBuf::from(path);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        repo_root.join(path)
+    })
+}
+
+fn current_head_ref(head_path: &Path) -> Option<String> {
+    let head = fs::read_to_string(head_path).ok()?;
+    head.trim()
+        .strip_prefix("ref:")
+        .map(str::trim)
+        .map(str::to_owned)
 }
 
 fn git_output(repo_root: &Path, args: &[&str]) -> Option<String> {
