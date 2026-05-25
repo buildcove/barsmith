@@ -2,8 +2,8 @@ use std::fmt::Write;
 
 use tracing::info;
 
+use super::telemetry::format_int;
 use crate::config::PositionSizingMode;
-use crate::pipeline::format_int;
 use crate::storage::ResultRow;
 
 #[derive(Clone, Copy)]

@@ -89,6 +89,41 @@ cargo run --release -p barsmith-example -- results \
   --limit 20
 ```
 
+## Apple Silicon Performance Command
+
+For long Apple Silicon runs, build with the native CPU target and keep
+`--eval-device auto` unless you intentionally want the command to fail when the
+GPU backend is unavailable. Use `--eval-device gpu` for accelerator-required
+performance captures.
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo build --release -p barsmith-example
+
+caffeinate -dimsu target/release/barsmith-example comb \
+  --csv ../algotrade/es_30m.csv \
+  --direction long \
+  --target atr_tp_atr_stop \
+  --dataset-id es_30m_official \
+  --run-id pre_2024_12_31_public_example \
+  --max-depth 5 \
+  --min-samples 4000 \
+  --date-end 2024-12-31 \
+  --feature-pairs \
+  --batch-size 30000000 \
+  --report full \
+  --top-k 10000 \
+  --max-drawdown 30 \
+  --max-drawdown-report 30 \
+  --min-calmar-report 1.0 \
+  --eval-device auto
+```
+
+Start with a smaller `--batch-size` if `run_summary.json` shows peak RSS too
+close to physical memory, sustained writer backlog, or high GPU readback/wait
+time. Increase batch size only when the prior run has comfortable memory
+headroom and the bottleneck is still scheduler overhead rather than survivor
+evaluation or storage.
+
 ## What Barsmith Writes
 
 `comb` creates a standard run folder:
@@ -224,9 +259,10 @@ scripts/performance_gate.sh
 ```
 
 `comb` defaults to `--eval-device auto`: it uses exact GPU count-first pruning
-when available and falls back to the CPU reference path otherwise. Use
-`--eval-device gpu` for Apple Silicon performance runs that must fail if the
-accelerator is unavailable, or `--eval-device cpu` for reference comparisons.
+with bounded GPU/CPU lookahead when available and falls back to the CPU
+reference path otherwise. Use `--eval-device gpu` for Apple Silicon performance
+runs that must fail if the accelerator is unavailable, or `--eval-device cpu`
+for reference comparisons.
 
 For install/release validation:
 
@@ -250,6 +286,6 @@ for production readiness.
 - `docs/selection.md`: choosing formulas without leaking holdout signal
 - `docs/performance.md`: build and benchmark policy
 - `docs/api-stability.md`: API stability tiers before a stable release
-- `docs/architecture.md`: crate boundaries
+- `docs/architecture.md`: crate and search-pipeline boundaries
 - `docs/testing.md`: validation matrix
 - `docs/unsafe.md`: first-party unsafe Rust inventory

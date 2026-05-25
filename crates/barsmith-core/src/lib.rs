@@ -13,7 +13,7 @@
 pub mod artifact_io;
 pub mod asset;
 pub mod backtest;
-mod batch_tuning;
+pub mod batch_tuning;
 #[cfg(feature = "bench-api")]
 pub mod benchmark;
 mod bitset;

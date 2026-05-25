@@ -1,17 +1,23 @@
 /// Per-batch timing snapshot used by the batch tuner.
 #[derive(Clone, Debug)]
-pub(crate) struct BatchTimingSnapshot {
-    pub(crate) enumeration_ms: u64,
-    pub(crate) filter_ms: u64,
-    pub(crate) eval_ms: u64,
-    pub(crate) ingest_ms: u64,
-    pub(crate) prune_subset_ms: u64,
-    pub(crate) prune_struct_ms: u64,
+pub struct BatchTimingSnapshot {
+    /// Time spent enumerating combinations for the batch.
+    pub enumeration_ms: u64,
+    /// Time spent applying pre-evaluation filters and pruning.
+    pub filter_ms: u64,
+    /// Time spent evaluating the surviving combinations.
+    pub eval_ms: u64,
+    /// Time spent ingesting or handing off evaluated results.
+    pub ingest_ms: u64,
+    /// Time spent on subset-pruning checks inside the filter phase.
+    pub prune_subset_ms: u64,
+    /// Time spent on structural-pruning checks inside the filter phase.
+    pub prune_struct_ms: u64,
 }
 
 /// Batch-size tuner that only changes chunking, never the search space.
 #[derive(Clone, Debug)]
-pub(crate) struct BatchTuner {
+pub struct BatchTuner {
     min_batch: usize,
     max_batch: usize,
     shrink_factor: f32,
@@ -21,7 +27,12 @@ pub(crate) struct BatchTuner {
 }
 
 impl BatchTuner {
-    pub(crate) fn new(initial_batch: usize) -> Self {
+    /// Create a tuner whose floor is the initial requested batch size.
+    ///
+    /// The tuner is intentionally conservative: it may grow cheap workloads up
+    /// to a bounded ceiling, but it never recommends a size below the user
+    /// supplied starting point.
+    pub fn new(initial_batch: usize) -> Self {
         let hard_max = initial_batch.saturating_mul(4).max(200_000usize);
         let min_batch = initial_batch.max(1);
         let max_batch = hard_max.max(initial_batch.max(1));
@@ -35,11 +46,11 @@ impl BatchTuner {
         }
     }
 
-    pub(crate) fn recommend(
-        &self,
-        current_batch: usize,
-        snapshots: &[BatchTimingSnapshot],
-    ) -> usize {
+    /// Recommend the next batch size from recent timing samples.
+    ///
+    /// This changes only future chunk size. Callers must keep enumeration order
+    /// and committed resume offsets independent from this recommendation.
+    pub fn recommend(&self, current_batch: usize, snapshots: &[BatchTimingSnapshot]) -> usize {
         if snapshots.is_empty() {
             return current_batch.max(1);
         }

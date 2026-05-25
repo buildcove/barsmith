@@ -80,6 +80,9 @@ mod gpu {
         adapter_name: String,
         backend: String,
         chunk_buffers: Option<ChunkBuffers>,
+        chunk_positions: Vec<u32>,
+        chunk_combos_scratch: Vec<u32>,
+        chunk_lengths: Vec<u32>,
     }
 
     struct ChunkBuffers {
@@ -96,6 +99,12 @@ mod gpu {
         combos: &'a [u32],
         lengths: &'a [u32],
         params: &'a Params,
+    }
+
+    struct ChunkPackingScratch {
+        positions: Vec<u32>,
+        combos: Vec<u32>,
+        lengths: Vec<u32>,
     }
 
     impl GpuCountFirstEngine {
@@ -136,6 +145,24 @@ mod gpu {
             batch: &[IndexCombination],
             prune_flags: &[u8],
         ) -> Result<GpuCountBatch> {
+            let mut scratch = ChunkPackingScratch {
+                positions: std::mem::take(&mut self.chunk_positions),
+                combos: std::mem::take(&mut self.chunk_combos_scratch),
+                lengths: std::mem::take(&mut self.chunk_lengths),
+            };
+            let result = self.count_batch_with_scratch(batch, prune_flags, &mut scratch);
+            self.chunk_positions = scratch.positions;
+            self.chunk_combos_scratch = scratch.combos;
+            self.chunk_lengths = scratch.lengths;
+            result
+        }
+
+        fn count_batch_with_scratch(
+            &mut self,
+            batch: &[IndexCombination],
+            prune_flags: &[u8],
+            scratch: &mut ChunkPackingScratch,
+        ) -> Result<GpuCountBatch> {
             if batch.len() != prune_flags.len() {
                 return Err(anyhow!(
                     "GPU count-first received mismatched batch lengths: batch={}, flags={}",
@@ -151,10 +178,16 @@ mod gpu {
                 words_per_mask: self.words_per_mask,
                 ..Default::default()
             };
+            let positions = &mut scratch.positions;
+            let combos = &mut scratch.combos;
+            let lengths = &mut scratch.lengths;
+            positions.clear();
+            combos.clear();
+            lengths.clear();
             let chunk_capacity = active_count.min(self.chunk_combos).max(1);
-            let mut positions = Vec::with_capacity(chunk_capacity);
-            let mut combos = Vec::with_capacity(chunk_capacity * MAX_COMBO_DEPTH);
-            let mut lengths = Vec::with_capacity(chunk_capacity);
+            positions.reserve(chunk_capacity);
+            combos.reserve(chunk_capacity.saturating_mul(MAX_COMBO_DEPTH));
+            lengths.reserve(chunk_capacity);
 
             let mut offset = 0usize;
             while offset < batch.len() {
@@ -189,9 +222,14 @@ mod gpu {
                 }
 
                 metrics.pack_ms += elapsed_ms(pack_start);
-                let counts = self.count_chunk(&combos, &lengths, positions.len(), &mut metrics)?;
-                all_positions.extend_from_slice(&positions);
-                all_counts.extend(counts);
+                self.count_chunk(
+                    combos,
+                    lengths,
+                    positions.len(),
+                    &mut all_counts,
+                    &mut metrics,
+                )?;
+                all_positions.extend_from_slice(positions);
                 metrics.chunks += 1;
             }
 
@@ -316,6 +354,9 @@ mod gpu {
                 adapter_name,
                 backend,
                 chunk_buffers: None,
+                chunk_positions: Vec::new(),
+                chunk_combos_scratch: Vec::new(),
+                chunk_lengths: Vec::new(),
             })
         }
 
@@ -324,8 +365,9 @@ mod gpu {
             combos: &[u32],
             lengths: &[u32],
             combo_count: usize,
+            counts_out: &mut Vec<DeviceCount>,
             metrics: &mut GpuBatchMetrics,
-        ) -> Result<Vec<DeviceCount>> {
+        ) -> Result<()> {
             let params = Params {
                 combo_count: combo_count as u32,
                 words_per_mask: self.words_per_mask as u32,
@@ -409,9 +451,9 @@ mod gpu {
 
             let mapped = slice.get_mapped_range();
             let raw: &[u32] = bytemuck::cast_slice(&mapped);
-            let mut counts = Vec::with_capacity(combo_count);
+            counts_out.reserve(combo_count);
             for pair in raw.chunks_exact(2) {
-                counts.push(DeviceCount {
+                counts_out.push(DeviceCount {
                     mask_hits: pair[0] as usize,
                     gated_hits: pair[1] as usize,
                 });
@@ -420,7 +462,7 @@ mod gpu {
             buffers.readback_buffer.unmap();
             metrics.readback_ms += elapsed_ms(readback_start);
 
-            Ok(counts)
+            Ok(())
         }
 
         fn ensure_chunk_buffers(

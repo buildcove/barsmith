@@ -76,6 +76,61 @@ dispatches fixed-size workgroups, and reads back only the two counts needed by
 the CPU evaluator. This keeps target-specific logic out of the shader and avoids
 per-chunk GPU resource churn during long `comb` runs.
 
+## Search Pipeline
+
+The public comb pipeline is split into small stages so the hot path stays
+auditable while still allowing CPU, GPU, and writer work to overlap:
+
+1. `data_stage` loads the raw CSV, applies date filters, infers equity-year
+   context, and prunes unused columns before search begins.
+2. `feature_stage` prepares the boolean, feature-vs-constant, and
+   feature-vs-feature catalog that defines the search space.
+3. `resume_stage` resolves existing run metadata, capped combination windows,
+   and resume offsets before any new batch work is scheduled.
+4. `batch_stage` enumerates formulas into reusable buffers and applies
+   run-policy, subset, structural, and scalar-bound pruning.
+5. `gpu_stage` owns optional GPU count-first execution. In GPU-backed runs it
+   uses a bounded one-batch lookahead worker, so batch N+1 can be counted while
+   the CPU evaluates survivors from batch N.
+6. `cpu_eval_stage` remains the only authority for full formula statistics,
+   including no-stacking, sizing, costs, drawdown, and storage/report gates.
+7. `writer_stage` is the single durable commit owner for cumulative batch
+   output. CPU workers never mutate persisted run state directly. Optional S3
+   uploads are queued to a checked upload worker only after local batch commit;
+   final closeout waits for the worker and propagates upload failures.
+8. `report_stage` hydrates formula/full reports after search work has finished
+   or after an existing cumulative surface is opened.
+9. `telemetry` writes `run_summary.json` and final human-readable timing logs.
+
+`scheduler` is the orchestration layer that wires those stages together. It
+does not own target semantics, formula scoring, or persistent file formats. That
+keeps the readable boundaries aligned with the performance model: enumerate,
+prune, count on GPU when available, evaluate on CPU, commit through one writer,
+then report.
+
+Determinism is the invariant that all stages preserve. Batch offsets,
+batch-local formula positions, resume metadata, subset-pruning feedback, and
+writer commits remain ordered even when GPU lookahead or async persistence is
+enabled. If a faster path cannot prove the same formula order and run identity
+as the reference path, it must stay behind validation and not become the normal
+runtime path.
+
+Catalog construction follows the same rule. Boolean, feature-vs-constant, and
+feature-vs-feature descriptors define enumeration order explicitly; lookup maps
+are never treated as ordering authorities. Feature-pair filtering and
+`--feature-pairs-limit` therefore follow descriptor order instead of randomized
+hash-map iteration, preserving resume offsets and capped-run reproducibility.
+
+`run_summary.json` is the run-level scheduler evidence. Schema version 11 records
+the resume window, GPU count-first queue activity including average in-flight
+depth and CPU survivor-evaluation time while a prefetched GPU batch is in flight,
+writer backlog and
+first-persist latency, weighted batch pruning/evaluation/storage ratios,
+auto-batch effective sizes, worker counts, process CPU utilization, and peak
+RSS. Treat this file as the first artifact to inspect when deciding whether a
+run is resuming correctly, GPU-bound, CPU-bound, writer-bound, or simply
+dominated by fixed startup cost.
+
 `eval-formulas` reads an existing prepared dataset and ranked formulas, then
 uses the same sizing, stacking, FRS, overfit, stress, and plot semantics as the
 search workflow.

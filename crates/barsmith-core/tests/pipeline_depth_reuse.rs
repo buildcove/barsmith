@@ -9,6 +9,7 @@ use barsmith_core::{
         EvalDevice, EvalProfileMode, PositionSizingMode, StackingMode, StatsDetail,
         StopDistanceUnit,
     },
+    storage::summarize_result_store,
 };
 use polars::prelude::*;
 use polars_io::prelude::ParquetReader;
@@ -316,6 +317,92 @@ timestamp,is_green,f1,f2,f3
         unique_after_second, unique_after_first,
         "explicit CLI resume_offset should take precedence over metadata and prevent additional evaluation"
     );
+
+    Ok(())
+}
+
+/// Auto evaluation can use the GPU lookahead path when available and fall back
+/// to CPU otherwise. In both cases, an interrupted prefix must resume from
+/// committed metadata only and complete the same global combination surface
+/// without duplicating already committed rows.
+#[test]
+fn auto_eval_resume_extends_interrupted_prefix_without_duplicates() -> Result<()> {
+    let temp_dir = tempdir()?;
+    let csv_path = temp_dir.path().join("data_auto_resume.csv");
+    let output_dir = temp_dir.path().join("out_auto_resume");
+
+    fs::write(
+        &csv_path,
+        "\
+timestamp,is_green,f1,f2,f3
+2024-01-01T00:00:00Z,true,true,true,false
+2024-01-01T00:30:00Z,false,true,false,true
+2024-01-01T01:00:00Z,true,false,true,true
+",
+    )?;
+
+    let features = vec![
+        FeatureDescriptor::boolean("f1", "test"),
+        FeatureDescriptor::boolean("f2", "test"),
+        FeatureDescriptor::boolean("f3", "test"),
+    ];
+
+    let mut interrupted = make_config(&csv_path, &output_dir, 2, true);
+    interrupted.batch_size = 1;
+    interrupted.max_combos = Some(2);
+    interrupted.eval_device = EvalDevice::Auto;
+    let mut interrupted_pipeline =
+        PermutationPipeline::new(interrupted, features.clone(), Default::default());
+    interrupted_pipeline.run()?;
+
+    let results_dir = output_dir.join("results_parquet");
+    let unique_after_interruption = count_unique_combinations(&results_dir)?;
+    assert_eq!(
+        unique_after_interruption, 2,
+        "interrupted prefix should commit exactly two unique combinations"
+    );
+
+    let mut resumed = make_config(&csv_path, &output_dir, 2, false);
+    resumed.batch_size = 2;
+    resumed.eval_device = EvalDevice::Auto;
+    let mut resumed_pipeline =
+        PermutationPipeline::new(resumed, features.clone(), Default::default());
+    resumed_pipeline.run()?;
+
+    let unique_after_resume = count_unique_combinations(&results_dir)?;
+    assert_eq!(
+        unique_after_resume, 6,
+        "resume should complete the 3-feature depth-2 surface without duplicating or skipping combinations"
+    );
+
+    let run_summary: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(output_dir.join("run_summary.json"))?)?;
+    assert_eq!(run_summary["schema_version"], serde_json::json!(11));
+    assert_eq!(run_summary["totals"]["enumerated"], serde_json::json!(4));
+    assert_eq!(
+        run_summary["resume_window"]["start_offset"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        run_summary["resume_window"]["end_offset"],
+        serde_json::json!(6)
+    );
+    assert_eq!(
+        run_summary["resume_window"]["processed_this_run"],
+        serde_json::json!(4)
+    );
+    assert_eq!(
+        run_summary["resume_window"]["explicit_resume_offset"],
+        serde_json::json!(false)
+    );
+    assert_eq!(
+        run_summary["batch_telemetry"]["processed_batches"],
+        serde_json::json!(2)
+    );
+
+    let cumulative_summary = summarize_result_store(&output_dir)?;
+    assert_eq!(cumulative_summary.processed_combinations, Some(6));
+    assert_eq!(cumulative_summary.stored_combinations, Some(6));
 
     Ok(())
 }

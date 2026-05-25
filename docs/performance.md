@@ -34,8 +34,9 @@ work only runs for candidates that still have enough samples.
 Device modes:
 
 - `--eval-device auto` is the default. It initializes the GPU count-first
-  backend when the runtime supports it and falls back to the CPU reference path
-  otherwise.
+  backend when the runtime supports it, uses the same bounded lookahead worker
+  as required-GPU mode, and falls back to the CPU reference path when GPU
+  initialization or a runtime count-first call fails.
 - `--eval-device gpu` requires the GPU backend and fails early if no compatible
   adapter is available. Use this for Apple Silicon performance runs where GPU
   evidence is mandatory.
@@ -61,6 +62,15 @@ The GPU backend keeps catalog buffers, scratch buffers, and bind groups alive
 across batches. Runtime logs include chunk count, workgroups, dispatched
 invocations, upload/readback bytes, and buffer reuse/reallocation counts so
 large runs can be audited after the fact.
+GPU under-min rejections are kept as sorted sparse proofs instead of a dense
+per-batch option vector. This avoids writing millions of empty entries on large
+batch sizes while still letting CPU survivor chunks consume exact GPU support
+proofs in deterministic batch order.
+
+Feature-pair catalog construction is descriptor-order driven. `HashMap` storage
+is used only for lookup by predicate name, not as an ordering source for
+enumeration or `--feature-pairs-limit`. This keeps offset-to-formula mapping
+stable across process runs and across CPU/GPU evaluation modes.
 
 ### GPU Chunk Size
 
@@ -101,6 +111,16 @@ load. Treat a broad smoke failure as a signal to rerun on a quieter machine and
 then run the targeted gates below before attributing the result to source code.
 Do not promote a new baseline from a noisy smoke comparison unless the
 production hot-path gates support the same conclusion.
+
+Treat `production-hot-path` as the broad promotion gate. If a broad run fails
+only on a p95 row while the same row has a neutral or improved median, do not
+weaken the budget or promote the baseline from that broad run. Rerun the
+smallest targeted suite that owns the row, such as `stats`, `comb-profile`, or
+`comb-depth5`, with the same samples, warmups, and same-machine baseline. A
+targeted pass can be recorded as review evidence that the broad failure is
+suite-level timing noise, but final baseline promotion still needs either a
+clean broad pass or an explicit report entry that cites the broad failure, the
+targeted pass, and the residual p95 risk.
 
 CLI benchmark suites use the public `barsmith-example` wrapper by default
 because the target-agnostic `barsmith` binary intentionally has no built-in targets. Private
@@ -148,21 +168,112 @@ gated scan rows. Use `gpu-count-first` as the hard GPU regression gate. `comb-cl
 the default tiny fixture can be noisy because fixed GPU startup and readback
 costs dominate the run.
 
+GPU-backed runs also record `gpu_count_first.cpu_eval_with_prefetch_in_flight_ms`.
+That field is the CPU survivor-evaluation time spent while the next GPU
+count-first batch was already submitted. Use it with `prefetch_batches`,
+`avg_in_flight_batches`, and `wait_ms` to distinguish true staged overlap from a
+run that initialized the GPU but kept CPU and GPU work mostly serialized.
+
 Long comb runs also log aggregate writer telemetry in the final evaluation
 summary. The summary includes throughput for enumerated combinations, evaluated
 candidate formulas, and stored rows per second. `ingest` is the evaluator-side
 time spent sending batches to the writer channel; `writer_queue_wait_ms` is time
 batches spent waiting before the writer began persistence; `writer_persist_ms`
 is the writer-owned Parquet/DuckDB time; and `writer_s3_upload_ms` is optional
-per-batch upload time. Use these fields to decide whether the next bottleneck is
-evaluation, channel backpressure, local storage, or remote artifact upload
-before changing batch size or writer logic.
+remote artifact upload time. S3 uploads run on a checked upload worker after the
+local writer has committed each batch, so remote latency no longer blocks local
+Parquet/DuckDB persistence unless the bounded upload queue fills. Final run
+closeout still waits for the upload worker and fails the command if any upload
+fails. Use these fields to decide whether the next bottleneck is evaluation,
+channel backpressure, local storage, or remote artifact upload before changing
+batch size or writer logic.
+The writer section also records the bounded writer channel capacity, maximum
+pending batches, pending batches at finish, and
+`time_to_first_batch_persist_ms`. The first-batch field measures wall time from
+run start until the first batch has been persisted by the writer, so it is the
+operator-facing "first recoverable checkpoint" latency for public comb runs.
+`max_pending_batches` can exceed the channel capacity by one because it also
+counts the evaluator batch currently blocked on `send`; that is useful
+backpressure evidence. A nonzero `pending_batches_at_finish` indicates an
+abnormal writer lifecycle and should be treated as a failed run artifact.
+Schema version 11 also records `avg_pending_batches` and
+`pending_batch_samples`, which sample the writer queue depth whenever the
+evaluator queues, fails to queue, or the writer dequeues a batch. Use the
+average together with `max_pending_batches`; a high max with a low average is
+usually a transient storage blip, while a high average means the writer is
+consistently behind the evaluator.
+
+Schema version 11 of `run_summary.json` also includes `resume_window`, with
+`start_offset`, `end_offset`, `processed_this_run`, and
+`explicit_resume_offset`. Use it before inspecting DuckDB when you need to know
+whether a resumed run started from committed metadata, how far the current run
+advanced, and whether an explicit CLI resume offset overrode metadata.
+
+Schema version 11 of `run_summary.json` includes `batch_telemetry`, which is
+the first place to look when deciding whether a run is dominated by search-space
+pruning, survivor evaluation, or result storage. The percentages are weighted by
+enumerated combinations across the full run:
+
+- `requested_batch_size`, `auto_batch_enabled`, `batch_size_adjustments`,
+  `min_effective_batch_size`, `max_effective_batch_size`, and
+  `final_effective_batch_size` record whether `--auto-batch` changed future
+  chunk sizes during the run. These fields prove batch adaptation without
+  changing enumeration order or resume offsets.
+- `pruned_by_flags_pct` is the share removed by run-policy, subset, structural,
+  or scalar-bound pruning before evaluator work.
+- `evaluated_pct_of_enumerated` is the share that reached CPU statistics
+  evaluation after pruning and count-first checks.
+- `stored_pct_of_enumerated` and `stored_pct_of_evaluated` show how selective
+  the report/storage gates were.
+- `gpu_under_min_pct_of_enumerated` is present only when the GPU count-first
+  backend produced under-min support proofs for at least one batch.
+
+Use these ratios before changing scheduler or GPU behavior. A high
+`evaluated_pct_of_enumerated` points at survivor evaluation; a high
+`pruned_by_flags_pct` means the search space is being removed before expensive
+stats work; a low stored percentage with high writer wait suggests report gates
+or storage shape, not enumeration, may be the next bottleneck.
+Verbose per-batch logs also emit a companion operational telemetry line with
+the current survivor percentage, evaluated percentage, stored percentage,
+GPU-under-min count, and writer queue depth. Use that line to identify batch
+shape changes that are hidden by aggregate run-level percentages.
+
+Schema version 11 also persists aggregate `gpu_count_first` metrics. This is the
+run-level version of the verbose per-batch GPU log line, and it should be used
+when deciding whether a future CPU/GPU overlap change improved a real run:
+
+- `active`, `adapter_name`, `backend`, `chunk_combos`, and `workgroup_size`
+  identify whether the GPU path actually ran and which backend handled it.
+- `initialization_ms` measures successful GPU count-first setup time, including
+  adapter/device creation and shader/pipeline preparation before the first batch
+  is submitted.
+- `submitted_batches`, `completed_batches`, `prefetch_batches`,
+  `queue_capacity_batches`, `max_in_flight_batches`,
+  `avg_in_flight_batches`, `in_flight_batch_samples`, and `wait_ms` describe
+  the bounded count-first queue. `prefetch_batches > 0` is the run-summary
+  proof that a GPU-backed run submitted a later batch to the GPU before
+  evaluating the current batch on CPU. Use the average in-flight depth with the
+  max in-flight depth to distinguish sustained GPU queue occupancy from a
+  transient one-batch lookahead.
+- `batches`, `device_combos`, `under_min_rejections`, `chunks`, `workgroups`,
+  and `invocations` describe the amount of count-first work sent to the device.
+- `upload_bytes`, `output_bytes`, `buffer_reuse_hits`, and
+  `buffer_reallocations` show memory-transfer pressure and whether buffer reuse
+  is working.
+- `pack_ms`, `upload_ms`, `gpu_ms`, `readback_ms`, and `total_ms` break down
+  aggregate GPU count-first device work. In GPU lookahead mode, this is stage
+  time and can overlap with CPU survivor evaluation.
 
 The same summary also includes process resource telemetry when the platform
-exposes it. `process_cpu_time` is the process user+system CPU consumed during
-the comb run, `process_cpu_utilization` is that CPU time divided by run wall
-time and can exceed 100% when multiple cores are active, and `peak_rss` is the
-process peak resident set size reported by the operating system.
+exposes it. `configured_worker_threads` is the worker count requested by the
+run configuration, `effective_rayon_threads` is the active Rayon pool size seen
+by the evaluator's run-local pool, and `available_parallelism_threads` is the operating-system
+parallelism hint for the machine. `process_cpu_time` is the process user+system
+CPU consumed during the comb run, `process_cpu_utilization` is that CPU time
+divided by run wall time and can exceed 100% when multiple cores are active,
+`worker_pool_utilization` normalizes that process-level CPU utilization by the
+effective run-local worker count as a coarse saturation proxy, and `peak_rss` is
+the process peak resident set size reported by the operating system.
 `gpu_count_wall_share` is the share of run wall time spent in Barsmith's GPU
 count-first stage; it is a portable stage-timing proxy, not hardware GPU
 occupancy. These values are run-level diagnostics, not formula metrics; use
@@ -187,7 +298,8 @@ Recommended capture workflow:
 2. Archive the run directory or record its artifact path in the implementation
    report.
 3. Read `run_summary.json` and compare `throughput_per_second`,
-   `phase_timing_seconds`, `writer`, and `resources` against the previous run.
+   `phase_timing_seconds`, `batch_telemetry`, `gpu_count_first`, `writer`, and
+   `resources` against the previous run.
 4. Promote a new official baseline only when formula outputs, resume identity,
    and benchmark gates also pass.
 
@@ -200,6 +312,39 @@ runs. If `peak_rss` approaches that ceiling, reduce `--batch-size` or
 `writer_queue_wait_ms` grows while CPU utilization is low, storage is likely the
 next bottleneck; if CPU utilization is high and writer timing is small, focus on
 survivor evaluation instead.
+
+### Apple Silicon Command Template
+
+Use native CPU codegen on Apple Silicon and let `--eval-device auto` choose the
+GPU count-first path when it is available. Switch to `--eval-device gpu` only
+when the run is meant to fail closed if the accelerator is unavailable.
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo build --release -p barsmith-example
+
+caffeinate -dimsu target/release/barsmith-example comb \
+  --csv ../algotrade/es_30m.csv \
+  --direction long \
+  --target atr_tp_atr_stop \
+  --dataset-id es_30m_official \
+  --run-id pre_2024_12_31_public_example \
+  --max-depth 5 \
+  --min-samples 4000 \
+  --date-end 2024-12-31 \
+  --feature-pairs \
+  --batch-size 30000000 \
+  --report full \
+  --top-k 10000 \
+  --max-drawdown 30 \
+  --max-drawdown-report 30 \
+  --min-calmar-report 1.0 \
+  --eval-device auto
+```
+
+Keep `--batch-size`, `--eval-device`, dataset, target, and run policy stable
+when comparing before/after code changes. Lower `--batch-size` first when peak
+RSS leaves less than 20-30% physical-memory headroom, when the writer backlog is
+sustained, or when GPU queue/readback timing grows without a formulas/sec gain.
 
 Set `BARSMITH_PERF_BASELINE` to compare against a same-machine baseline:
 

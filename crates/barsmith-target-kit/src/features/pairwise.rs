@@ -184,19 +184,19 @@ fn filter_allowed_pairwise_specs(
     limit: Option<usize>,
     feature_spec: TargetFeatureSpec,
 ) -> (Vec<FeatureDescriptor>, HashMap<String, ComparisonSpec>) {
-    let mut descriptor_by_name: HashMap<String, FeatureDescriptor> = pair_descriptors
-        .into_iter()
-        .map(|descriptor| (descriptor.name.clone(), descriptor))
-        .collect();
     let mut filtered_descriptors = Vec::new();
     let mut filtered_specs = HashMap::new();
     let limit = limit.unwrap_or(usize::MAX);
 
-    for (name, spec) in pair_specs {
+    for descriptor in pair_descriptors {
         if filtered_specs.len() >= limit {
             break;
         }
 
+        let name = descriptor.name.as_str();
+        let Some(spec) = pair_specs.get(name) else {
+            continue;
+        };
         let Some(right) = spec.rhs_feature.as_deref() else {
             continue;
         };
@@ -204,10 +204,8 @@ fn filter_allowed_pairwise_specs(
             continue;
         }
 
-        if let Some(descriptor) = descriptor_by_name.remove(&name) {
-            filtered_descriptors.push(descriptor);
-        }
-        filtered_specs.insert(name, spec);
+        filtered_specs.insert(descriptor.name.clone(), spec.clone());
+        filtered_descriptors.push(descriptor);
     }
 
     (filtered_descriptors, filtered_specs)
@@ -254,5 +252,94 @@ fn log_pairwise_summary(
             "   ... and {} more",
             pair_count.saturating_sub(preview_names.len())
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::targets::registry::PairwiseRule;
+
+    const FEATURE_SPEC: TargetFeatureSpec = TargetFeatureSpec::new(
+        "bool",
+        "numeric",
+        &[],
+        &[],
+        &["open", "close", "volume"],
+        &[],
+        &[PairwiseRule {
+            feature: "volume",
+            use_default: true,
+            include: &[],
+            exclude: &["self"],
+        }],
+    );
+
+    #[test]
+    fn pairwise_filter_preserves_descriptor_order_independent_of_hashmap_order() {
+        let descriptors = vec![
+            FeatureDescriptor::feature_vs_feature("close>open", "pair"),
+            FeatureDescriptor::feature_vs_feature("close<volume", "pair"),
+            FeatureDescriptor::feature_vs_feature("volume>open", "pair"),
+        ];
+        let specs = HashMap::from([
+            (
+                "volume>open".to_string(),
+                ComparisonSpec::pair("volume", ComparisonOperator::GreaterThan, "open"),
+            ),
+            (
+                "close<volume".to_string(),
+                ComparisonSpec::pair("close", ComparisonOperator::LessThan, "volume"),
+            ),
+            (
+                "close>open".to_string(),
+                ComparisonSpec::pair("close", ComparisonOperator::GreaterThan, "open"),
+            ),
+        ]);
+
+        let (filtered, filtered_specs) =
+            filter_allowed_pairwise_specs(descriptors, specs, None, FEATURE_SPEC);
+        let names: Vec<&str> = filtered
+            .iter()
+            .map(|descriptor| descriptor.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["close>open", "close<volume", "volume>open"]);
+        assert_eq!(filtered_specs.len(), 3);
+    }
+
+    #[test]
+    fn pairwise_filter_limit_applies_to_stable_descriptor_order() {
+        let descriptors = vec![
+            FeatureDescriptor::feature_vs_feature("close>open", "pair"),
+            FeatureDescriptor::feature_vs_feature("close<volume", "pair"),
+            FeatureDescriptor::feature_vs_feature("volume>open", "pair"),
+        ];
+        let specs = HashMap::from([
+            (
+                "volume>open".to_string(),
+                ComparisonSpec::pair("volume", ComparisonOperator::GreaterThan, "open"),
+            ),
+            (
+                "close<volume".to_string(),
+                ComparisonSpec::pair("close", ComparisonOperator::LessThan, "volume"),
+            ),
+            (
+                "close>open".to_string(),
+                ComparisonSpec::pair("close", ComparisonOperator::GreaterThan, "open"),
+            ),
+        ]);
+
+        let (filtered, filtered_specs) =
+            filter_allowed_pairwise_specs(descriptors, specs, Some(2), FEATURE_SPEC);
+        let names: Vec<&str> = filtered
+            .iter()
+            .map(|descriptor| descriptor.name.as_str())
+            .collect();
+
+        assert_eq!(names, vec!["close>open", "close<volume"]);
+        assert_eq!(filtered_specs.len(), 2);
+        assert!(filtered_specs.contains_key("close>open"));
+        assert!(filtered_specs.contains_key("close<volume"));
     }
 }
