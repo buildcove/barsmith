@@ -1,6 +1,21 @@
 use std::path::PathBuf;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+use crate::model::ComparisonContext;
+
+impl ValueEnum for ComparisonContext {
+    fn value_variants<'a>() -> &'a [Self] {
+        &[Self::SameCommit, Self::CandidateCommit]
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        match self {
+            Self::SameCommit => Some(clap::builder::PossibleValue::new("same-commit")),
+            Self::CandidateCommit => Some(clap::builder::PossibleValue::new("candidate-commit")),
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -107,6 +122,14 @@ pub struct CompareArgs {
 
     #[arg(long = "p95-budget-pct", default_value_t = 5.0, value_parser = parse_nonnegative_f64)]
     pub p95_budget_pct: f64,
+
+    /// Git identity comparison mode.
+    ///
+    /// `same-commit` requires identical clean SHAs. `candidate-commit` allows
+    /// the candidate SHA to differ from the baseline while still rejecting
+    /// dirty trees and all workload/runtime drift.
+    #[arg(long = "comparison-context", default_value_t = ComparisonContext::SameCommit)]
+    pub comparison_context: ComparisonContext,
 
     #[arg(long = "fail-on-regression", default_value_t = false)]
     pub fail_on_regression: bool,

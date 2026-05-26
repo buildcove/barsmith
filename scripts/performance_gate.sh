@@ -56,6 +56,7 @@ COMPARISON_MD="${BARSMITH_PERF_COMPARISON_MD:-$DEFAULT_COMPARISON_MD}"
 ALLOW_CANDIDATE_SUBSET=false
 MEDIAN_BUDGET="${BARSMITH_PERF_MEDIAN_BUDGET_PCT:-3.0}"
 P95_BUDGET="${BARSMITH_PERF_P95_BUDGET_PCT:-5.0}"
+COMPARISON_CONTEXT="${BARSMITH_PERF_COMPARISON_CONTEXT:-candidate-commit}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 BENCH_BIN="${BARSMITH_BENCH_BIN:-$TARGET_DIR/release/barsmith-bench}"
 CLI_BIN="${BARSMITH_CLI_BIN:-$TARGET_DIR/release/barsmith-example}"
@@ -84,6 +85,7 @@ barsmith_assert_positive_integer "$BATCH_SIZE" "BARSMITH_BENCH_BATCH_SIZE"
 barsmith_assert_positive_integer "$WORKERS" "BARSMITH_BENCH_WORKERS"
 barsmith_assert_nonnegative_number "$MEDIAN_BUDGET" "BARSMITH_PERF_MEDIAN_BUDGET_PCT"
 barsmith_assert_nonnegative_number "$P95_BUDGET" "BARSMITH_PERF_P95_BUDGET_PCT"
+barsmith_assert_known_value "$COMPARISON_CONTEXT" "BARSMITH_PERF_COMPARISON_CONTEXT" same-commit candidate-commit
 barsmith_assert_known_value "$SUITE" "BARSMITH_PERF_SUITE" \
   smoke production-hot-path all combinator comb-eval comb-depth5 gpu-count-first target-generation \
   bitset stats comb-profile comb-cli results-cli strict-eval formula-eval select-validate \
@@ -148,6 +150,7 @@ echo "suite=$SUITE samples=$SAMPLES warmups=$WARMUPS"
 echo "eval_device=$EVAL_DEVICE"
 echo "attempts=$ATTEMPTS"
 echo "cargo_build_jobs=$BARSMITH_CARGO_JOBS_LABEL"
+echo "comparison_context=$COMPARISON_CONTEXT"
 echo "report=$REPORT"
 echo "work_dir=$OUT_DIR/work"
 if [[ -n "$BASELINE" ]]; then
@@ -219,6 +222,7 @@ while ((attempt <= ATTEMPTS)); do
     --candidate "$REPORT"
     --median-budget-pct "$MEDIAN_BUDGET"
     --p95-budget-pct "$P95_BUDGET"
+    --comparison-context "$COMPARISON_CONTEXT"
     --fail-on-regression
     --out "$COMPARISON"
     --markdown-out "$COMPARISON_MD"

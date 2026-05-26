@@ -17,6 +17,7 @@ pub mod batch_tuning;
 #[cfg(feature = "bench-api")]
 pub mod benchmark;
 mod bitset;
+pub mod catalog;
 pub mod combinator;
 pub mod config;
 pub mod data;
@@ -28,6 +29,7 @@ pub mod frs;
 pub mod mask;
 pub mod overfit;
 pub mod pipeline;
+pub mod portfolio;
 pub mod progress;
 pub mod protocol;
 mod run_identity;

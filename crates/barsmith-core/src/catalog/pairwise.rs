@@ -1,15 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
-use barsmith_core::config::Config;
-use barsmith_core::feature::{
-    ComparisonOperator, ComparisonSpec, FeatureDescriptor, generate_unordered_feature_comparisons,
-};
 use polars::prelude::*;
 use tracing::info;
 
-use super::is_target_output_column_with_registry;
 use super::series_kind::is_binary_01_series;
-use crate::targets::registry::{TargetFeatureSpec, TargetRegistry};
+use crate::catalog::feature_spec::{TargetFeatureSpec, TargetOutputCatalog};
+use crate::config::Config;
+use crate::feature::{
+    ComparisonOperator, ComparisonSpec, FeatureDescriptor, generate_unordered_feature_comparisons,
+};
 
 struct PairwiseCandidates<'a> {
     available: Vec<&'a str>,
@@ -24,13 +23,13 @@ pub(super) fn append_pairwise_features(
     config: &Config,
     descriptors: &mut Vec<FeatureDescriptor>,
     comparison_specs: &mut HashMap<String, ComparisonSpec>,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
 ) {
     let declared_pair_names = feature_spec.pairwise_declared_feature_names();
     let candidates = classify_pairwise_candidates(df, &declared_pair_names);
     log_pairwise_configuration_gaps(df, &candidates);
-    log_unexpected_pairwise_candidates(df, &candidates.declared_set, registry);
+    log_unexpected_pairwise_candidates(df, &candidates.declared_set, target_outputs);
 
     if candidates.available.is_empty() {
         info!(
@@ -146,14 +145,13 @@ fn log_pairwise_configuration_gaps(df: &DataFrame, candidates: &PairwiseCandidat
 fn log_unexpected_pairwise_candidates(
     df: &DataFrame,
     declared_pair_set: &HashSet<&str>,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
 ) {
     let mut unexpected = Vec::new();
 
     for series in df.columns() {
         let name = series.name().as_str();
-        if declared_pair_set.contains(name) || is_target_output_column_with_registry(name, registry)
-        {
+        if declared_pair_set.contains(name) || target_outputs.is_target_output_column(name) {
             continue;
         }
         if is_pairwise_numeric_series(series) {
@@ -258,7 +256,7 @@ fn log_pairwise_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::targets::registry::PairwiseRule;
+    use crate::catalog::PairwiseRule;
 
     const FEATURE_SPEC: TargetFeatureSpec = TargetFeatureSpec::new(
         "bool",

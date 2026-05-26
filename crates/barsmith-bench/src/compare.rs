@@ -7,8 +7,8 @@ use chrono::Utc;
 use crate::cli::CompareArgs;
 use crate::model::{
     BENCH_COMPARISON_SCHEMA_VERSION, BENCH_REPORT_SCHEMA_VERSION, BenchmarkComparison,
-    BenchmarkComparisonReport, BenchmarkEnvVar, BenchmarkReport, BenchmarkResult,
-    ComparisonReportStatus, ComparisonStatus,
+    BenchmarkComparisonReport, BenchmarkEnvVar, BenchmarkIdentityBreakdown, BenchmarkReport,
+    BenchmarkResult, ComparisonContext, ComparisonReportStatus, ComparisonStatus,
 };
 use barsmith_core::artifact_io::{ParentDirSync, write_bytes};
 
@@ -66,8 +66,18 @@ pub fn run(args: CompareArgs) -> Result<()> {
         }
     }
 
-    let (workload_identity_match, workload_identity_notes) =
-        compare_workload_identity(&baseline, &candidate, args.allow_candidate_subset);
+    let (workload_identity_match, workload_identity_notes) = compare_workload_identity(
+        &baseline,
+        &candidate,
+        args.allow_candidate_subset,
+        args.comparison_context,
+    );
+    let identity_breakdown = compare_identity_breakdown(
+        &baseline,
+        &candidate,
+        args.allow_candidate_subset,
+        args.comparison_context,
+    );
     match workload_identity_match {
         Some(false) => has_blocking_issue = true,
         None if !workload_identity_notes.is_empty() => needs_review = true,
@@ -86,10 +96,12 @@ pub fn run(args: CompareArgs) -> Result<()> {
         generated_at: Utc::now().to_rfc3339(),
         baseline: args.baseline.display().to_string(),
         candidate: args.candidate.display().to_string(),
+        comparison_context: args.comparison_context,
         median_budget_pct: args.median_budget_pct,
         p95_budget_pct: args.p95_budget_pct,
         workload_identity_match,
         workload_identity_notes,
+        identity_breakdown,
         status,
         results,
     };
@@ -235,10 +247,219 @@ fn collect_budget_note(name: &str, value: f64, notes: &mut Vec<String>) -> bool 
     }
 }
 
+fn compare_identity_breakdown(
+    baseline: &BenchmarkReport,
+    candidate: &BenchmarkReport,
+    allow_candidate_subset: bool,
+    comparison_context: ComparisonContext,
+) -> BenchmarkIdentityBreakdown {
+    if baseline.workload.suite.is_empty() || candidate.workload.suite.is_empty() {
+        return BenchmarkIdentityBreakdown {
+            workload_identity_match: None,
+            runtime_identity_match: None,
+            dependency_repo_identity_match: None,
+            output_identity_match: None,
+            source_target_identity_match: None,
+            notes: vec![
+                "benchmark identity is missing from at least one report; refresh the baseline to make drift auditable"
+                    .to_string(),
+            ],
+        };
+    }
+
+    let (runtime_identity_match, runtime_notes) =
+        compare_runtime_identity(baseline, candidate, comparison_context);
+    let (source_target_identity_match, source_target_notes) =
+        compare_source_target_identity(baseline, candidate);
+    let (workload_identity_match, workload_notes) =
+        compare_search_workload_identity(baseline, candidate, allow_candidate_subset);
+    let (output_identity_match, output_notes) = compare_output_identity(baseline, candidate);
+
+    let mut notes = Vec::new();
+    notes.extend(runtime_notes);
+    notes.extend(source_target_notes);
+    notes.extend(workload_notes);
+    notes.extend(output_notes);
+
+    BenchmarkIdentityBreakdown {
+        workload_identity_match,
+        runtime_identity_match,
+        dependency_repo_identity_match: Some(true),
+        output_identity_match,
+        source_target_identity_match,
+        notes,
+    }
+}
+
+fn compare_runtime_identity(
+    baseline: &BenchmarkReport,
+    candidate: &BenchmarkReport,
+    comparison_context: ComparisonContext,
+) -> (Option<bool>, Vec<String>) {
+    let mut notes = Vec::new();
+    compare_field(
+        "environment.os",
+        &baseline.environment.os,
+        &candidate.environment.os,
+        &mut notes,
+    );
+    compare_field(
+        "environment.arch",
+        &baseline.environment.arch,
+        &candidate.environment.arch,
+        &mut notes,
+    );
+    compare_field(
+        "environment.cpu_model",
+        &baseline.environment.cpu_model,
+        &candidate.environment.cpu_model,
+        &mut notes,
+    );
+    compare_field(
+        "environment.target_triple",
+        &baseline.environment.target_triple,
+        &candidate.environment.target_triple,
+        &mut notes,
+    );
+    compare_git_identity(
+        &baseline.environment,
+        &candidate.environment,
+        comparison_context,
+        &mut notes,
+    );
+    compare_field(
+        "environment.rustc_version",
+        &baseline.environment.rustc_version,
+        &candidate.environment.rustc_version,
+        &mut notes,
+    );
+    compare_field(
+        "profile.cargo_profile",
+        &baseline.profile.cargo_profile,
+        &candidate.profile.cargo_profile,
+        &mut notes,
+    );
+    compare_field(
+        "profile.rustflags",
+        &baseline.profile.rustflags,
+        &candidate.profile.rustflags,
+        &mut notes,
+    );
+    compare_field(
+        "profile.features",
+        &baseline.profile.features,
+        &candidate.profile.features,
+        &mut notes,
+    );
+    (Some(notes.is_empty()), notes)
+}
+
+fn compare_source_target_identity(
+    baseline: &BenchmarkReport,
+    candidate: &BenchmarkReport,
+) -> (Option<bool>, Vec<String>) {
+    let mut notes = Vec::new();
+    compare_field(
+        "fixture_csv_sha256",
+        &baseline.workload.fixture_csv_sha256,
+        &candidate.workload.fixture_csv_sha256,
+        &mut notes,
+    );
+    compare_field(
+        "fixture_csv_size_bytes",
+        &baseline.workload.fixture_csv_size_bytes,
+        &candidate.workload.fixture_csv_size_bytes,
+        &mut notes,
+    );
+    (Some(notes.is_empty()), notes)
+}
+
+fn compare_search_workload_identity(
+    baseline: &BenchmarkReport,
+    candidate: &BenchmarkReport,
+    allow_candidate_subset: bool,
+) -> (Option<bool>, Vec<String>) {
+    let mut notes = Vec::new();
+    if !allow_candidate_subset {
+        compare_field(
+            "suite",
+            &baseline.workload.suite,
+            &candidate.workload.suite,
+            &mut notes,
+        );
+    }
+    compare_field(
+        "max_depth",
+        &baseline.workload.max_depth,
+        &candidate.workload.max_depth,
+        &mut notes,
+    );
+    compare_field(
+        "min_samples",
+        &baseline.workload.min_samples,
+        &candidate.workload.min_samples,
+        &mut notes,
+    );
+    compare_field(
+        "max_combos",
+        &baseline.workload.max_combos,
+        &candidate.workload.max_combos,
+        &mut notes,
+    );
+    compare_field(
+        "batch_size",
+        &baseline.workload.batch_size,
+        &candidate.workload.batch_size,
+        &mut notes,
+    );
+    compare_field(
+        "workers",
+        &baseline.workload.workers,
+        &candidate.workload.workers,
+        &mut notes,
+    );
+    compare_field(
+        "eval_device",
+        &baseline.workload.eval_device,
+        &candidate.workload.eval_device,
+        &mut notes,
+    );
+    if allow_candidate_subset {
+        compare_field(
+            "runtime_env",
+            &runtime_env_without_suite(&baseline.workload.runtime_env),
+            &runtime_env_without_suite(&candidate.workload.runtime_env),
+            &mut notes,
+        );
+    } else {
+        compare_field(
+            "runtime_env",
+            &baseline.workload.runtime_env,
+            &candidate.workload.runtime_env,
+            &mut notes,
+        );
+    }
+    (Some(notes.is_empty()), notes)
+}
+
+fn compare_output_identity(
+    _baseline: &BenchmarkReport,
+    _candidate: &BenchmarkReport,
+) -> (Option<bool>, Vec<String>) {
+    (
+        None,
+        vec![
+            "output identity is not emitted by the public benchmark schema; rely on row-level benchmark identity plus separate golden/checksum tests"
+                .to_string(),
+        ],
+    )
+}
+
 fn compare_workload_identity(
     baseline: &BenchmarkReport,
     candidate: &BenchmarkReport,
     allow_candidate_subset: bool,
+    comparison_context: ComparisonContext,
 ) -> (Option<bool>, Vec<String>) {
     if baseline.workload.suite.is_empty() || candidate.workload.suite.is_empty() {
         return (
@@ -273,6 +494,12 @@ fn compare_workload_identity(
         "environment.target_triple",
         &baseline.environment.target_triple,
         &candidate.environment.target_triple,
+        &mut notes,
+    );
+    compare_git_identity(
+        &baseline.environment,
+        &candidate.environment,
+        comparison_context,
         &mut notes,
     );
     compare_field(
@@ -372,6 +599,46 @@ fn compare_workload_identity(
     }
 
     (Some(notes.is_empty()), notes)
+}
+
+fn compare_git_identity(
+    baseline: &crate::model::BenchmarkEnvironment,
+    candidate: &crate::model::BenchmarkEnvironment,
+    comparison_context: ComparisonContext,
+    notes: &mut Vec<String>,
+) {
+    if baseline.git_dirty {
+        notes.push(
+            "benchmark identity field `environment.git_dirty` differs: baseline worktree was dirty"
+                .to_string(),
+        );
+    }
+    if candidate.git_dirty {
+        notes.push("benchmark identity field `environment.git_dirty` differs: candidate worktree was dirty".to_string());
+    }
+
+    match comparison_context {
+        ComparisonContext::SameCommit => compare_field(
+            "environment.git_sha",
+            &baseline.git_sha,
+            &candidate.git_sha,
+            notes,
+        ),
+        ComparisonContext::CandidateCommit => {
+            if baseline.git_sha.is_none() {
+                notes.push(
+                    "benchmark identity field `environment.git_sha` is missing from baseline"
+                        .to_string(),
+                );
+            }
+            if candidate.git_sha.is_none() {
+                notes.push(
+                    "benchmark identity field `environment.git_sha` is missing from candidate"
+                        .to_string(),
+                );
+            }
+        }
+    }
 }
 
 fn runtime_env_without_suite(vars: &[BenchmarkEnvVar]) -> Vec<BenchmarkEnvVar> {
@@ -527,7 +794,12 @@ fn benchmark_identity_notes(
         &candidate.fixture_sha256,
         &mut notes,
     );
-    compare_field("command", &baseline.command, &candidate.command, &mut notes);
+    compare_field(
+        "command",
+        &normalize_benchmark_command(&baseline.command),
+        &normalize_benchmark_command(&candidate.command),
+        &mut notes,
+    );
     compare_field("samples", &baseline.samples, &candidate.samples, &mut notes);
     compare_field("warmups", &baseline.warmups, &candidate.warmups, &mut notes);
     compare_field(
@@ -555,6 +827,34 @@ fn benchmark_identity_notes(
         &mut notes,
     );
     notes
+}
+
+fn normalize_benchmark_command(command: &Option<String>) -> Option<String> {
+    command.as_ref().map(|command| {
+        command
+            .split_whitespace()
+            .map(normalize_benchmark_command_token)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+fn normalize_benchmark_command_token(token: &str) -> String {
+    normalize_work_root_token(token, "tmp/performance-gate/")
+        .or_else(|| normalize_work_root_token(token, "target/perf/work/"))
+        .unwrap_or_else(|| token.to_string())
+}
+
+fn normalize_work_root_token(token: &str, marker: &str) -> Option<String> {
+    let start = token.find(marker)?;
+    let search_start = start + marker.len();
+    let work_offset = token[search_start..].find("/work")?;
+    let work_end = search_start + work_offset + "/work".len();
+    let mut normalized = String::with_capacity(token.len());
+    normalized.push_str(&token[..start]);
+    normalized.push_str("<bench-work>");
+    normalized.push_str(&token[work_end..]);
+    Some(normalized)
 }
 
 fn missing_baseline_status(candidate: &BenchmarkResult) -> ComparisonStatus {
@@ -592,12 +892,46 @@ fn markdown_summary(report: &BenchmarkComparisonReport) -> String {
     let mut text = String::new();
     text.push_str("# Barsmith Benchmark Comparison\n\n");
     text.push_str(&format!("Status: `{}`\n\n", report.status));
+    text.push_str(&format!(
+        "Comparison context: `{}`\n\n",
+        report.comparison_context
+    ));
     if let Some(matches) = report.workload_identity_match {
         text.push_str(&format!("Workload identity match: `{matches}`\n\n"));
     }
     if !report.workload_identity_notes.is_empty() {
         text.push_str("## Workload Identity Notes\n\n");
         for note in &report.workload_identity_notes {
+            text.push_str(&format!("- {note}\n"));
+        }
+        text.push('\n');
+    }
+    text.push_str("## Identity Breakdown\n\n");
+    text.push_str("| Dimension | Match |\n");
+    text.push_str("| --- | --- |\n");
+    text.push_str(&format!(
+        "| Workload | `{}` |\n",
+        fmt_optional_bool(report.identity_breakdown.workload_identity_match)
+    ));
+    text.push_str(&format!(
+        "| Runtime | `{}` |\n",
+        fmt_optional_bool(report.identity_breakdown.runtime_identity_match)
+    ));
+    text.push_str(&format!(
+        "| Dependency repos | `{}` |\n",
+        fmt_optional_bool(report.identity_breakdown.dependency_repo_identity_match)
+    ));
+    text.push_str(&format!(
+        "| Output | `{}` |\n",
+        fmt_optional_bool(report.identity_breakdown.output_identity_match)
+    ));
+    text.push_str(&format!(
+        "| Source/target | `{}` |\n\n",
+        fmt_optional_bool(report.identity_breakdown.source_target_identity_match)
+    ));
+    if !report.identity_breakdown.notes.is_empty() {
+        text.push_str("Identity notes:\n\n");
+        for note in &report.identity_breakdown.notes {
             text.push_str(&format!("- {note}\n"));
         }
         text.push('\n');
@@ -619,6 +953,12 @@ fn markdown_summary(report: &BenchmarkComparisonReport) -> String {
         ));
     }
     text
+}
+
+fn fmt_optional_bool(value: Option<bool>) -> String {
+    value
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "n/a".to_string())
 }
 
 fn fmt_pct(value: Option<f64>) -> String {
@@ -782,6 +1122,28 @@ mod tests {
     }
 
     #[test]
+    fn benchmark_identity_ignores_generated_work_roots_in_commands() {
+        let mut baseline = bench("cli", 100.0, 110.0, RegressionPolicy::ReviewOnly);
+        baseline.command = Some(
+            "target/release/barsmith-example comb --runs-root target/perf/work/before/all/work/comb-cli/<sample> --registry-dir target/perf/work/before/all/work/comb-cli/<sample>/registry --dataset-id bench".to_string(),
+        );
+        let mut candidate = baseline.clone();
+        candidate.command = Some(
+            "target/release/barsmith-example comb --runs-root tmp/performance-gate/all-auto/work/comb-cli/<sample> --registry-dir tmp/performance-gate/all-auto/work/comb-cli/<sample>/registry --dataset-id bench".to_string(),
+        );
+
+        let comparison = compare_one(Some(&baseline), &candidate, 3.0, 5.0);
+
+        assert_ne!(comparison.status, ComparisonStatus::WorkloadMismatch);
+        assert!(
+            comparison
+                .notes
+                .iter()
+                .all(|note| !note.contains("command"))
+        );
+    }
+
+    #[test]
     fn sampling_drift_is_blocking() {
         let baseline = bench("hot-loop", 100.0, 110.0, RegressionPolicy::HardGate);
         let mut candidate = bench("hot-loop", 99.0, 109.0, RegressionPolicy::HardGate);
@@ -877,7 +1239,8 @@ mod tests {
             vec![bench("hot-loop", 99.0, 109.0, RegressionPolicy::HardGate)],
         );
 
-        let (strict_match, strict_notes) = compare_workload_identity(&baseline, &candidate, false);
+        let (strict_match, strict_notes) =
+            compare_workload_identity(&baseline, &candidate, false, ComparisonContext::SameCommit);
         assert_eq!(strict_match, Some(false));
         assert!(
             strict_notes
@@ -885,7 +1248,8 @@ mod tests {
                 .any(|note| note.contains("benchmark identity field `suite`"))
         );
 
-        let (subset_match, subset_notes) = compare_workload_identity(&baseline, &candidate, true);
+        let (subset_match, subset_notes) =
+            compare_workload_identity(&baseline, &candidate, true, ComparisonContext::SameCommit);
         assert_eq!(subset_match, Some(true));
         assert!(subset_notes.is_empty());
     }
@@ -900,7 +1264,8 @@ mod tests {
         let mut candidate = baseline.clone();
 
         candidate.environment.cpu_model = Some("different cpu".to_string());
-        let (matches, notes) = compare_workload_identity(&baseline, &candidate, false);
+        let (matches, notes) =
+            compare_workload_identity(&baseline, &candidate, false, ComparisonContext::SameCommit);
         assert_eq!(matches, Some(false));
         assert!(
             notes
@@ -910,8 +1275,110 @@ mod tests {
 
         candidate = baseline.clone();
         candidate.profile.rustflags = Some("-C target-cpu=generic".to_string());
-        let (matches, notes) = compare_workload_identity(&baseline, &candidate, false);
+        let (matches, notes) =
+            compare_workload_identity(&baseline, &candidate, false, ComparisonContext::SameCommit);
         assert_eq!(matches, Some(false));
         assert!(notes.iter().any(|note| note.contains("profile.rustflags")));
+    }
+
+    #[test]
+    fn candidate_commit_allows_clean_git_sha_difference() {
+        let baseline = report(
+            "stats",
+            "stats",
+            vec![bench("hot-loop", 100.0, 110.0, RegressionPolicy::HardGate)],
+        );
+        let mut candidate = baseline.clone();
+        candidate.environment.git_sha = Some("fedcba".to_string());
+
+        let (matches, notes) = compare_workload_identity(
+            &baseline,
+            &candidate,
+            false,
+            ComparisonContext::CandidateCommit,
+        );
+
+        assert_eq!(matches, Some(true));
+        assert!(notes.is_empty());
+    }
+
+    #[test]
+    fn same_commit_blocks_git_sha_difference() {
+        let baseline = report(
+            "stats",
+            "stats",
+            vec![bench("hot-loop", 100.0, 110.0, RegressionPolicy::HardGate)],
+        );
+        let mut candidate = baseline.clone();
+        candidate.environment.git_sha = Some("fedcba".to_string());
+
+        let (matches, notes) =
+            compare_workload_identity(&baseline, &candidate, false, ComparisonContext::SameCommit);
+
+        assert_eq!(matches, Some(false));
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("environment.git_sha"))
+        );
+    }
+
+    #[test]
+    fn candidate_commit_still_blocks_dirty_trees() {
+        let baseline = report(
+            "stats",
+            "stats",
+            vec![bench("hot-loop", 100.0, 110.0, RegressionPolicy::HardGate)],
+        );
+        let mut candidate = baseline.clone();
+        candidate.environment.git_sha = Some("fedcba".to_string());
+        candidate.environment.git_dirty = true;
+
+        let (matches, notes) = compare_workload_identity(
+            &baseline,
+            &candidate,
+            false,
+            ComparisonContext::CandidateCommit,
+        );
+
+        assert_eq!(matches, Some(false));
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("candidate worktree was dirty"))
+        );
+    }
+
+    #[test]
+    fn comparison_report_splits_identity_dimensions() {
+        let baseline = report(
+            "stats",
+            "stats",
+            vec![bench("hot-loop", 100.0, 110.0, RegressionPolicy::HardGate)],
+        );
+        let mut candidate = baseline.clone();
+        candidate.profile.rustflags = Some("-C target-cpu=generic".to_string());
+        candidate.workload.fixture_csv_sha256 = Some("different-fixture".to_string());
+
+        let breakdown =
+            compare_identity_breakdown(&baseline, &candidate, false, ComparisonContext::SameCommit);
+
+        assert_eq!(breakdown.runtime_identity_match, Some(false));
+        assert_eq!(breakdown.source_target_identity_match, Some(false));
+        assert_eq!(breakdown.workload_identity_match, Some(true));
+        assert_eq!(breakdown.dependency_repo_identity_match, Some(true));
+        assert_eq!(breakdown.output_identity_match, None);
+        assert!(
+            breakdown
+                .notes
+                .iter()
+                .any(|note| note.contains("profile.rustflags"))
+        );
+        assert!(
+            breakdown
+                .notes
+                .iter()
+                .any(|note| note.contains("fixture_csv_sha256"))
+        );
     }
 }

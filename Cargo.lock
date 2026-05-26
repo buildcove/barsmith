@@ -438,10 +438,14 @@ dependencies = [
  "chrono",
  "clap",
  "csv",
+ "hex",
  "libc",
  "plotters",
+ "polars",
+ "polars-io",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "tempfile",
  "tracing",
  "tracing-appender",
@@ -507,6 +511,7 @@ name = "barsmith-example-targets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "barsmith",
  "barsmith-core",
  "barsmith-sdk",
  "chrono",
@@ -522,13 +527,7 @@ dependencies = [
  "anyhow",
  "barsmith-core",
  "chrono",
- "hex",
  "polars",
- "polars-io",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tempfile",
  "tracing",
 ]
 

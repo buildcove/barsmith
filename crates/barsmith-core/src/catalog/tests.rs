@@ -1,6 +1,6 @@
 use super::pruning::{prune_boolean_constants_and_duplicates, prune_duplicate_descriptor_names};
-use super::*;
-use crate::targets::registry::{PairwiseRule, TargetFeatureSpec, TargetMetadata, TargetRegistry};
+use crate::catalog::{PairwiseRule, TargetFeatureSpec, TargetOutputCatalog, TargetOutputSpec};
+use crate::feature::{FeatureCategory, FeatureDescriptor};
 use polars::prelude::*;
 
 const SAMPLE_TARGET_ID: &str = "sample_target";
@@ -35,25 +35,11 @@ const TEST_FEATURE_SPEC: TargetFeatureSpec = TargetFeatureSpec::new(
     TEST_PAIR_RULES,
 );
 
-static SAMPLE_TARGETS: [TargetMetadata; 1] = [TargetMetadata::new(
-    SAMPLE_TARGET_ID,
-    true,
-    Some("sample_target_risk"),
-    "{}",
-    TEST_FEATURE_SPEC,
-    &[],
-    noop_attach,
-)];
-
-fn noop_attach(
-    _frame: &mut crate::targets::TargetFrame<'_>,
-    _config: &barsmith_core::Config,
-) -> anyhow::Result<()> {
-    Ok(())
-}
-
-fn target_registry() -> TargetRegistry {
-    TargetRegistry::new(&SAMPLE_TARGETS, Some(SAMPLE_TARGET_ID))
+fn target_outputs() -> TargetOutputCatalog {
+    TargetOutputCatalog::new(vec![TargetOutputSpec::new(
+        SAMPLE_TARGET_ID,
+        Some("sample_target_risk"),
+    )])
 }
 
 fn df_from_series(columns: Vec<(&str, Series)>) -> DataFrame {
@@ -359,7 +345,7 @@ fn target_output_columns_are_not_research_features() {
         "sample_target_short",
     ] {
         assert!(
-            target_registry().is_target_output_column(name),
+            target_outputs().is_target_output_column(name),
             "{name} should be treated as target output metadata"
         );
     }
@@ -371,7 +357,7 @@ fn target_output_columns_are_not_research_features() {
         "close",
     ] {
         assert!(
-            !target_registry().is_target_output_column(name),
+            !target_outputs().is_target_output_column(name),
             "{name} should remain eligible as normal feature data"
         );
     }

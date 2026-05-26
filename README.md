@@ -4,10 +4,11 @@ High-performance Rust tooling for feature-combination research over OHLCV bars.
 
 Barsmith is built for long local runs where deterministic enumeration, safe
 resume, persistent logs, and predictable throughput matter. The framework is
-target-agnostic: concrete targets live in wrapper crates that provide a static
-`TargetRegistry`. The public repository includes an `example/` wrapper with the
-sample `atr_tp_atr_stop` target; proprietary targets, indicators, data tools,
-and real run artifacts belong in a separate private repository.
+source- and target-agnostic: concrete sources and targets live in wrapper crates
+that provide static `SourceRegistry` and `TargetRegistry` values. The public
+repository includes an `example/` wrapper with the sample `atr_tp_atr_stop`
+target; proprietary sources, targets, indicators, data tools, and real run
+artifacts belong in a separate private repository.
 
 ## Install
 
@@ -192,9 +193,9 @@ those gates explicitly, and the effective policy is persisted with the run.
 
 ```text
 crates/
-  barsmith-core/        # search, formula evaluation, storage, run identity
-  barsmith-sdk/         # source/target SDK, registry, feature blocks, helpers
-  barsmith/             # shared target-agnostic CLI implementation library
+  barsmith-core/        # search, catalog planning, formula evaluation, storage
+  barsmith-sdk/         # extension contracts, registry, feature blocks, helpers
+  barsmith/             # shared target-agnostic CLI and app-runner library
   barsmith-bench/       # benchmark and regression gate
 
 example/
@@ -207,10 +208,13 @@ its small educational indicator/feature blocks under `example/`; private or
 third-party wrappers own their own indicators, features, target policy, and run
 artifacts. Public crates must never depend on private crates.
 
-Companion repositories provide their own static `TargetRegistry` and call
-`barsmith::run_with_registry(...)` from a wrapper binary. Target and
-feature crates should depend on `barsmith-sdk` for the public extension
-contracts. Target registration happens before preparation and catalog
+Companion repositories provide their own static `SourceRegistry` and
+`TargetRegistry`, then call `barsmith::run_with_registry(...)` or a
+source-aware wrapper dispatch from a wrapper binary. Source, target, and feature
+crates should depend on `barsmith-sdk` for the public extension contracts.
+App-runner entrypoints such as `prepare_dataset_with_options_and_registry` and
+`run_custom_pipeline_with_options_and_registry` live under `barsmith`. Source
+routing and target registration happen before preparation and core-owned catalog
 generation; the evaluator still receives plain prepared columns, so extension
 support does not add dispatch overhead to the search hot path.
 

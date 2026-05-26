@@ -1,11 +1,11 @@
 #[derive(Debug, Clone)]
 pub struct TargetResolution {
-    pub(crate) long: Vec<bool>,
-    pub(crate) short: Vec<bool>,
-    pub(crate) rr_long: Vec<f64>,
-    pub(crate) rr_short: Vec<f64>,
-    pub(crate) exit_i_long: Vec<Option<usize>>,
-    pub(crate) exit_i_short: Vec<Option<usize>>,
+    pub long: Vec<bool>,
+    pub short: Vec<bool>,
+    pub rr_long: Vec<f64>,
+    pub rr_short: Vec<f64>,
+    pub exit_i_long: Vec<Option<usize>>,
+    pub exit_i_short: Vec<Option<usize>>,
     pub(super) risk_long: Option<Vec<f64>>,
     pub(super) risk_short: Option<Vec<f64>>,
 }
@@ -24,7 +24,7 @@ impl TargetResolution {
         }
     }
 
-    pub(crate) fn take_risk_columns(&mut self) -> Option<(Vec<f64>, Vec<f64>)> {
+    pub fn take_risk_columns(&mut self) -> Option<(Vec<f64>, Vec<f64>)> {
         Some((self.risk_long.take()?, self.risk_short.take()?))
     }
 

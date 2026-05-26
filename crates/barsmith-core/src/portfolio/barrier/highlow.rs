@@ -1,4 +1,4 @@
-use barsmith_core::Direction;
+use crate::Direction;
 
 use super::{
     SMALL_DIVISOR,

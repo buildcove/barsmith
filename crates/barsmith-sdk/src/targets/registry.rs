@@ -1,9 +1,8 @@
-use std::collections::HashSet;
-
 use anyhow::{Result, anyhow};
+use barsmith_core::catalog::{FeaturePolicy, TargetOutputCatalog, TargetOutputSpec};
+pub use barsmith_core::catalog::{PairwiseRule, TargetFeatureSpec};
 use barsmith_core::config::{Config, Direction, PositionSizingMode};
 
-use crate::feature_policy::FeaturePolicy;
 use crate::targets::{FeatureFrame, TargetFrame};
 
 pub type TargetAttachFn = for<'a> fn(&mut TargetFrame<'a>, &Config) -> Result<()>;
@@ -30,116 +29,6 @@ impl FeatureBlock {
             warmup,
             compute,
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct PairwiseRule {
-    pub feature: &'static str,
-    pub use_default: bool,
-    pub include: &'static [&'static str],
-    pub exclude: &'static [&'static str],
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct TargetFeatureSpec {
-    pub boolean_note: &'static str,
-    pub continuous_note: &'static str,
-    pub boolean_features: &'static [&'static str],
-    pub continuous_features: &'static [&'static str],
-    pub pairwise_base_numeric_features: &'static [&'static str],
-    pub pairwise_extra_numeric_features: &'static [&'static str],
-    pub pairwise_numeric_rules: &'static [PairwiseRule],
-}
-
-impl TargetFeatureSpec {
-    pub const fn new(
-        boolean_note: &'static str,
-        continuous_note: &'static str,
-        boolean_features: &'static [&'static str],
-        continuous_features: &'static [&'static str],
-        pairwise_base_numeric_features: &'static [&'static str],
-        pairwise_extra_numeric_features: &'static [&'static str],
-        pairwise_numeric_rules: &'static [PairwiseRule],
-    ) -> Self {
-        Self {
-            boolean_note,
-            continuous_note,
-            boolean_features,
-            continuous_features,
-            pairwise_base_numeric_features,
-            pairwise_extra_numeric_features,
-            pairwise_numeric_rules,
-        }
-    }
-
-    pub fn pairwise_declared_feature_names(self) -> Vec<&'static str> {
-        let mut names: Vec<&'static str> = Vec::new();
-        names.extend_from_slice(self.pairwise_base_numeric_features);
-        names.extend_from_slice(self.pairwise_extra_numeric_features);
-
-        for rule in self.pairwise_numeric_rules {
-            names.push(rule.feature);
-            names.extend_from_slice(rule.include);
-        }
-
-        names.sort_unstable();
-        names.dedup();
-        names
-    }
-
-    pub fn searchable_numeric_feature_names(self) -> Vec<&'static str> {
-        let mut names = self.pairwise_declared_feature_names();
-        names.extend_from_slice(self.continuous_features);
-        names.sort_unstable();
-        names.dedup();
-        names
-    }
-
-    pub fn allowed_partners_for(self, feature: &str) -> Vec<&'static str> {
-        let rule = self.find_pairwise_rule(feature);
-        let mut partners: Vec<&'static str> = Vec::new();
-
-        if rule.map(|r| r.use_default).unwrap_or(true) {
-            partners.extend_from_slice(self.pairwise_base_numeric_features);
-        }
-        if let Some(rule) = rule {
-            partners.extend_from_slice(rule.include);
-        }
-
-        let mut excluded: HashSet<&str> = HashSet::new();
-        if let Some(rule) = rule {
-            for &raw in rule.exclude {
-                excluded.insert(if raw == "self" { feature } else { raw });
-            }
-        } else {
-            excluded.insert(feature);
-        }
-
-        partners
-            .into_iter()
-            .filter(|partner| !excluded.contains(partner))
-            .collect()
-    }
-
-    pub fn pair_allowed(self, left: &str, right: &str) -> bool {
-        if left == right {
-            return false;
-        }
-
-        let left_partners = self.allowed_partners_for(left);
-        if left_partners.contains(&right) {
-            return true;
-        }
-
-        let right_partners = self.allowed_partners_for(right);
-        right_partners.contains(&left)
-    }
-
-    fn find_pairwise_rule(self, name: &str) -> Option<&'static PairwiseRule> {
-        self.pairwise_numeric_rules
-            .iter()
-            .find(|rule| rule.feature == name)
     }
 }
 
@@ -309,16 +198,18 @@ impl TargetRegistry {
     }
 
     pub fn is_target_output_column(self, name: &str) -> bool {
-        if name == "rr_long" || name == "rr_short" || name.starts_with("rr_") {
-            return true;
-        }
+        self.target_output_catalog().is_target_output_column(name)
+    }
 
-        self.targets.iter().any(|metadata| {
-            name == metadata.id
-                || name
-                    .strip_prefix(metadata.id)
-                    .is_some_and(|suffix| TARGET_SUFFIXES.contains(&suffix))
-        })
+    pub fn target_output_catalog(self) -> TargetOutputCatalog {
+        TargetOutputCatalog::new(
+            self.targets
+                .iter()
+                .map(|metadata| {
+                    TargetOutputSpec::new(metadata.id, metadata.default_stop_distance_column)
+                })
+                .collect(),
+        )
     }
 
     fn canonical_risk_column(self, column: &str) -> Option<&'static str> {
@@ -381,14 +272,6 @@ pub fn ensure_supported_target(target: &str) -> Result<()> {
     PUBLIC_TARGET_REGISTRY.ensure_supported_target(target)
 }
 
-pub(crate) fn attach_target(
-    frame: &mut TargetFrame<'_>,
-    config: &Config,
-    registry: TargetRegistry,
-) -> Result<()> {
-    registry.attach_target(frame, config)
-}
-
 pub fn inferred_stop_distance_column(target: &str) -> Option<String> {
     PUBLIC_TARGET_REGISTRY.inferred_stop_distance_column(target)
 }
@@ -415,20 +298,6 @@ pub fn risk_model(
 pub fn is_target_output_column(name: &str) -> bool {
     PUBLIC_TARGET_REGISTRY.is_target_output_column(name)
 }
-
-const TARGET_SUFFIXES: &[&str] = &[
-    "_long",
-    "_short",
-    "_eligible",
-    "_eligible_long",
-    "_eligible_short",
-    "_exit_i",
-    "_exit_i_long",
-    "_exit_i_short",
-    "_risk",
-    "_risk_long",
-    "_risk_short",
-];
 
 #[cfg(test)]
 mod tests {

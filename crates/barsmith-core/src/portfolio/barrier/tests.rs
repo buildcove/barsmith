@@ -1,6 +1,5 @@
-use barsmith_core::Direction;
-
-use crate::targets::common::barrier::{
+use crate::Direction;
+use crate::portfolio::barrier::{
     TickRoundMode, compute_atr_bracket_target_resolution,
     compute_atr_multiple_bracket_target_resolution, quantize_price_to_tick,
 };
