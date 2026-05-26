@@ -794,7 +794,12 @@ fn benchmark_identity_notes(
         &candidate.fixture_sha256,
         &mut notes,
     );
-    compare_field("command", &baseline.command, &candidate.command, &mut notes);
+    compare_field(
+        "command",
+        &normalize_benchmark_command(&baseline.command),
+        &normalize_benchmark_command(&candidate.command),
+        &mut notes,
+    );
     compare_field("samples", &baseline.samples, &candidate.samples, &mut notes);
     compare_field("warmups", &baseline.warmups, &candidate.warmups, &mut notes);
     compare_field(
@@ -822,6 +827,34 @@ fn benchmark_identity_notes(
         &mut notes,
     );
     notes
+}
+
+fn normalize_benchmark_command(command: &Option<String>) -> Option<String> {
+    command.as_ref().map(|command| {
+        command
+            .split_whitespace()
+            .map(normalize_benchmark_command_token)
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+fn normalize_benchmark_command_token(token: &str) -> String {
+    normalize_work_root_token(token, "tmp/performance-gate/")
+        .or_else(|| normalize_work_root_token(token, "target/perf/work/"))
+        .unwrap_or_else(|| token.to_string())
+}
+
+fn normalize_work_root_token(token: &str, marker: &str) -> Option<String> {
+    let start = token.find(marker)?;
+    let search_start = start + marker.len();
+    let work_offset = token[search_start..].find("/work")?;
+    let work_end = search_start + work_offset + "/work".len();
+    let mut normalized = String::with_capacity(token.len());
+    normalized.push_str(&token[..start]);
+    normalized.push_str("<bench-work>");
+    normalized.push_str(&token[work_end..]);
+    Some(normalized)
 }
 
 fn missing_baseline_status(candidate: &BenchmarkResult) -> ComparisonStatus {
@@ -1085,6 +1118,28 @@ mod tests {
                 .notes
                 .iter()
                 .any(|note| note.contains("fixture_label"))
+        );
+    }
+
+    #[test]
+    fn benchmark_identity_ignores_generated_work_roots_in_commands() {
+        let mut baseline = bench("cli", 100.0, 110.0, RegressionPolicy::ReviewOnly);
+        baseline.command = Some(
+            "target/release/barsmith-example comb --runs-root target/perf/work/before/all/work/comb-cli/<sample> --registry-dir target/perf/work/before/all/work/comb-cli/<sample>/registry --dataset-id bench".to_string(),
+        );
+        let mut candidate = baseline.clone();
+        candidate.command = Some(
+            "target/release/barsmith-example comb --runs-root tmp/performance-gate/all-auto/work/comb-cli/<sample> --registry-dir tmp/performance-gate/all-auto/work/comb-cli/<sample>/registry --dataset-id bench".to_string(),
+        );
+
+        let comparison = compare_one(Some(&baseline), &candidate, 3.0, 5.0);
+
+        assert_ne!(comparison.status, ComparisonStatus::WorkloadMismatch);
+        assert!(
+            comparison
+                .notes
+                .iter()
+                .all(|note| !note.contains("command"))
         );
     }
 
