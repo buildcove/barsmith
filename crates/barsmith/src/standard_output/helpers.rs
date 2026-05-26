@@ -51,7 +51,7 @@ pub(super) fn dataset_id_from_prepared(path: &Path) -> String {
 }
 
 pub(super) fn normalize_target(target: &str) -> String {
-    barsmith_target_kit::targets::registry::normalize_target(target)
+    barsmith_sdk::targets::registry::normalize_target(target)
 }
 
 pub(super) fn sanitize_segment(raw: &str) -> String {

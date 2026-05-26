@@ -434,7 +434,7 @@ dependencies = [
  "anyhow",
  "barsmith-core",
  "barsmith-example-targets",
- "barsmith-target-kit",
+ "barsmith-sdk",
  "chrono",
  "clap",
  "csv",
@@ -449,35 +449,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "barsmith-bars"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "barsmith",
- "barsmith-sdk",
-]
-
-[[package]]
 name = "barsmith-bench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "barsmith-core",
- "barsmith-target-kit",
+ "barsmith-sdk",
  "chrono",
  "clap",
  "hex",
  "serde",
  "serde_json",
  "sha2 0.11.0",
-]
-
-[[package]]
-name = "barsmith-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "barsmith-bars",
 ]
 
 [[package]]
@@ -513,7 +496,7 @@ name = "barsmith-example"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "barsmith-bars",
+ "barsmith",
  "barsmith-core",
  "barsmith-example-targets",
  "tempfile",
@@ -526,7 +509,6 @@ dependencies = [
  "anyhow",
  "barsmith-core",
  "barsmith-sdk",
- "barsmith-target-kit",
  "chrono",
  "polars",
  "polars-io",
@@ -535,14 +517,6 @@ dependencies = [
 
 [[package]]
 name = "barsmith-sdk"
-version = "0.1.0"
-dependencies = [
- "barsmith-core",
- "barsmith-target-kit",
-]
-
-[[package]]
-name = "barsmith-target-kit"
 version = "0.1.0"
 dependencies = [
  "anyhow",

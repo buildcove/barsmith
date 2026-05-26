@@ -11,7 +11,7 @@ Barsmith is pre-1.0. Pin GitHub tags for reproducible installs.
 
 ## Experimental
 
-- `barsmith-target-kit` extension structs and helper APIs.
+- `barsmith-sdk` extension structs and helper APIs.
 - Feature-range JSON schema details.
 - Benchmark suite composition.
 - Public example feature choices.

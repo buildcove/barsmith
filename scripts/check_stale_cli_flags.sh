@@ -59,7 +59,7 @@ source_aliases=(
 )
 
 for alias_expr in "${source_aliases[@]}"; do
-  if rg --fixed-strings --line-number -- "$alias_expr" crates/barsmith/src crates/barsmith-core/src crates/barsmith-target-kit/src; then
+  if rg --fixed-strings --line-number -- "$alias_expr" crates/barsmith/src crates/barsmith-core/src crates/barsmith-sdk/src; then
     failed=1
   fi
 done

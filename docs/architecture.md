@@ -6,11 +6,8 @@ runs and GitHub-tag installation.
 ```text
 crates/
   barsmith-core/        # search, formula evaluation, stats, storage, protocol
-  barsmith-target-kit/  # target registry, feature-block API, target helpers
-  barsmith-sdk/         # stable extension SDK facade
+  barsmith-sdk/         # source/target SDK, registry, feature blocks, helpers
   barsmith/             # shared target-agnostic CLI implementation library
-  barsmith-bars/        # OHLCV/bars workflow facade
-  barsmith-cli/         # official target-agnostic CLI package
   barsmith-bench/       # benchmark runner and regression gate
 
 example/
@@ -23,18 +20,12 @@ example/
 - `barsmith-core` is target-agnostic. It owns prepared-dataset loading,
   combination enumeration, formula evaluation, storage, resume, and research
   protocol types.
-- `barsmith-target-kit` owns the target registry API, reusable target helpers,
-  target-owned feature specs, prepare-time `FeatureBlock` orchestration, and
-  preparation APIs used by wrapper crates.
-- `barsmith-sdk` is the public extension surface. Wrapper target crates should
-  import registry, feature-frame, and preparation contracts from this crate
-  instead of depending directly on internal crate layout.
-- `barsmith` owns the shared CLI implementation library.
-- `barsmith-bars` exposes the OHLCV/bars workflow facade used by wrapper
+- `barsmith-sdk` is the public extension surface. It owns source/target
+  contracts, the target registry API, reusable target helpers, target-owned
+  feature specs, prepare-time `FeatureBlock` orchestration, and preparation
+  APIs used by wrapper crates.
+- `barsmith` owns the shared CLI implementation library used by wrapper
   binaries.
-- `barsmith-cli` owns the official target-agnostic public binary. It has no
-  configured targets; wrapper binaries call `barsmith_bars::run_with_registry(...)`
-  with a static registry.
 - `barsmith-bench` provides synthetic benchmarks and performance regression
   comparisons.
 - `example/` proves the extension shape without baking a strategy into the
@@ -145,7 +136,7 @@ The GitHub-first dependency shape is:
 
 ```toml
 [dependencies]
-barsmith_bars = { package = "barsmith-bars", git = "https://github.com/latentedge/barsmith", rev = "<public-commit-sha>" }
+barsmith = { package = "barsmith", git = "https://github.com/latentedge/barsmith", rev = "<public-commit-sha>" }
 barsmith_sdk = { package = "barsmith-sdk", git = "https://github.com/latentedge/barsmith", rev = "<public-commit-sha>" }
 ```
 

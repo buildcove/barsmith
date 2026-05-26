@@ -3,8 +3,8 @@ use std::path::Path;
 
 use anyhow::Result;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
-use barsmith_target_kit::features::FeatureCatalog;
-use barsmith_target_kit::{
+use barsmith_sdk::features::FeatureCatalog;
+use barsmith_sdk::{
     FeatureBlock, FeatureFrame, PrepareDatasetOptions, TargetFeatureSpec, TargetFrame,
     TargetMetadata, TargetRegistry, prepare_dataset_with_options_and_registry,
 };

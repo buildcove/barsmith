@@ -14,11 +14,11 @@ use super::{RunKind, StandardOutputPlan};
 pub fn resolve_comb_output(args: &CombArgs, argv: &[OsString]) -> Result<StandardOutputPlan> {
     let target = sanitize_segment(&normalize_target(&args.target));
     let direction = format_direction(args.direction);
-    let dataset_id = args
-        .dataset_id
-        .as_deref()
-        .map(sanitize_segment)
-        .unwrap_or_else(|| dataset_id_from_csv(&args.csv_path));
+    let dataset_id = if let Some(dataset_id) = args.dataset_id.as_deref() {
+        sanitize_segment(dataset_id)
+    } else {
+        dataset_id_from_csv(&args.input_csv_path()?)
+    };
 
     let git_sha = git_rev_parse(["rev-parse", "HEAD"]);
     let git_short_sha = git_rev_parse(["rev-parse", "--short=12", "HEAD"]);
@@ -198,17 +198,22 @@ pub fn apply_forward_output_defaults(args: &mut EvalFormulasArgs, plan: &Standar
 mod tests {
     use super::*;
     use crate::cli::{
-        CombWorkflowValue, DirectionValue, EvalDeviceValue, EvalProfileValue, PositionSizingValue,
-        ReportMetricsValue, StackingModeValue, StopDistanceUnitValue,
+        CombSourceValue, CombWorkflowValue, DirectionValue, EvalDeviceValue, EvalProfileValue,
+        PositionSizingValue, ReportMetricsValue, StackingModeValue, StopDistanceUnitValue,
     };
     use crate::stats_detail::StatsDetailValue;
 
     fn args() -> CombArgs {
         CombArgs {
-            workflow: CombWorkflowValue::Bars,
-            csv_path: PathBuf::from("data/ES 30m official.csv"),
+            source: CombSourceValue::CsvOhlcv,
+            source_config: Vec::new(),
+            source_config_file: None,
+            csv_path: Some(PathBuf::from("data/ES 30m official.csv")),
+            workflow: Some(CombWorkflowValue::Bars),
             direction: DirectionValue::Long,
             target: "atr_tp_atr_stop".to_string(),
+            target_config: Vec::new(),
+            target_config_file: None,
             runs_root: PathBuf::from(crate::cli::DEFAULT_RUNS_ROOT),
             dataset_id: Some("ES 30m Official V2".to_string()),
             run_id: Some("Manual Run 01".to_string()),

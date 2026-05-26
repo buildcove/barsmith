@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use barsmith_core::formula_eval::{FormulaEvaluationReport, FormulaResult};
 use barsmith_core::protocol::sha256_text;
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 
 use crate::cli::EvalFormulasArgs;
 

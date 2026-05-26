@@ -6,7 +6,7 @@ use barsmith_core::config::Config;
 use barsmith_core::formula_eval::{FormulaEvaluationReport, FormulaResult};
 use barsmith_core::run_policy::{ActiveRunPolicySet, load_active_run_policies};
 use barsmith_core::storage::{ResultQuery, ResultRankBy, ResultRow, query_result_store};
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 use serde_json::json;
 
 use crate::cli::EvalFormulasArgs;

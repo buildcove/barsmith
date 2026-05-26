@@ -14,7 +14,7 @@ barsmith_configure_cargo_build_jobs
 
 echo "== Rust: core tests =="
 barsmith_cargo_with_build_jobs test -p barsmith-core --tests
-barsmith_cargo_with_build_jobs test -p barsmith-target-kit --tests
+barsmith_cargo_with_build_jobs test -p barsmith-sdk --tests
 barsmith_cargo_with_build_jobs test -p barsmith-example-targets --tests
 barsmith_cargo_with_build_jobs test -p barsmith-example --tests
 

@@ -1,9 +1,8 @@
 # CLI
 
-Use a wrapper binary for real target work. The public repository ships the
-sample wrapper as `barsmith-example`; the official target-agnostic CLI package
-is `barsmith-cli` and its installed binary is `barsmith`. That binary has no
-configured targets by default.
+Use a wrapper binary for real target work. The public repository ships
+`barsmith-example` as the sample wrapper; private and downstream users own their
+own wrapper binaries and target registries.
 
 ```bash
 barsmith-example --help
@@ -19,10 +18,10 @@ Search feature combinations and write a standard run folder.
 
 ```bash
 barsmith-example comb \
-  --workflow bars \
-  --csv tests/data/ohlcv_tiny.csv \
-  --direction long \
+  --source csv_ohlcv \
+  --source-config path=tests/data/ohlcv_tiny.csv \
   --target atr_tp_atr_stop \
+  --target-config direction=long \
   --dataset-id tiny_sample \
   --run-id example \
   --max-depth 3 \
@@ -34,11 +33,10 @@ barsmith-example comb \
 
 Important flags:
 
-- `--csv`: raw OHLCV CSV.
-- `--workflow`: `bars` for OHLCV bar-search runs. Private wrappers can route
-  other workflows before delegating to the public parser.
-- `--direction`: `long` or `short`.
+- `--source`: source adapter selected by the wrapper binary. Public examples use `csv_ohlcv`.
+- `--source-config`: source-owned key/value settings such as `path=...`.
 - `--target`: target id supplied by the wrapper registry.
+- `--target-config`: target-owned key/value settings such as `direction=long`.
 - `--dataset-id`: stable dataset label used in output paths.
 - `--run-id`: stable run label. Reuse it only when intentionally resuming.
 - `--max-depth`: maximum formula depth.

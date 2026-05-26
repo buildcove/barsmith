@@ -9,7 +9,7 @@ use barsmith_core::protocol::{
 use barsmith_core::storage::{
     ResultQuery, ResultRankBy, ResultRow, query_result_store, summarize_result_store,
 };
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 
 use crate::cli::ResultsArgs;
 use barsmith_core::artifact_io::write_text as write_text_atomic;
@@ -100,7 +100,7 @@ pub(crate) fn rank_by_label(rank_by: ResultRankBy) -> &'static str {
 }
 
 pub(crate) fn normalize_target(target: &str) -> String {
-    barsmith_target_kit::targets::registry::normalize_target(target)
+    barsmith_sdk::targets::registry::normalize_target(target)
 }
 
 fn print_result_row(rank: usize, row: &ResultRow) {

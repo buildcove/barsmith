@@ -14,7 +14,7 @@ source "$ROOT/scripts/path_safety.sh"
 
 barsmith_configure_cargo_build_jobs
 barsmith_assert_known_value "$SOURCE" "BARSMITH_INSTALL_SMOKE_SOURCE" git path
-barsmith_assert_known_value "$PACKAGE" "BARSMITH_INSTALL_SMOKE_PACKAGE" barsmith-cli barsmith-bench barsmith-example
+barsmith_assert_known_value "$PACKAGE" "BARSMITH_INSTALL_SMOKE_PACKAGE" barsmith-bench barsmith-example
 barsmith_clean_repo_scratch_dir "$INSTALL_ROOT" "install smoke root"
 mkdir -p "$INSTALL_ROOT"
 
@@ -36,14 +36,7 @@ case "$SOURCE" in
     ;;
 esac
 
-case "$PACKAGE" in
-  barsmith-cli)
-    binary="barsmith"
-    ;;
-  *)
-    binary="$PACKAGE"
-    ;;
-esac
+binary="$PACKAGE"
 
 "$INSTALL_ROOT/bin/$binary" --help >/dev/null
 echo "Install smoke passed: $INSTALL_ROOT/bin/$binary"

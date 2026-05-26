@@ -15,7 +15,7 @@ barsmith_sdk = { package = "barsmith-sdk", path = "../../../../crates/barsmith-s
 
 [dev-dependencies]
 barsmith_core = { package = "barsmith-core", path = "../../../../crates/barsmith-core", version = "0.1.0" }
-barsmith_target_kit = { package = "barsmith-target-kit", path = "../../../../crates/barsmith-target-kit", version = "0.1.0" }
+barsmith_sdk = { package = "barsmith-sdk", path = "../../../../crates/barsmith-sdk", version = "0.1.0" }
 polars = { version = "0.53", default-features = false, features = ["dtype-slim", "polars-parquet", "strings", "temporal"] }
 polars-io = { version = "0.53", default-features = false, features = ["csv", "parquet", "temporal"] }
 serde_json = "1.0.149"

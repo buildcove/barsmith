@@ -73,7 +73,7 @@ install smoke root.
 
 When changing the target API, validate both sides of the boundary:
 
-- Public: `cargo test -p barsmith-target-kit custom_registry`
+- Public: `cargo test -p barsmith-sdk custom_registry`
 - Private companion workspace: `cargo test --workspace --all-targets`
 
 The public test proves an external static registry can prepare a target and
