@@ -20,7 +20,7 @@ consumer installs.
 
 The important dependency boundary is:
 
-- wrapper binaries depend on `barsmith-bars`,
+- wrapper binaries depend on `barsmith`,
 - target and indicator crates depend on `barsmith-sdk`,
 - private or third-party code does not need to import internal framework crates
   unless it is writing tests against internals.

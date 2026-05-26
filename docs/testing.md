@@ -34,7 +34,7 @@ install root. Accepted source modes are `git` and `path`; accepted packages are
 
 ```bash
 cargo test -p barsmith-core --tests
-cargo test -p barsmith-target-kit --tests
+cargo test -p barsmith-sdk --tests
 cargo test -p barsmith-example --test cli_smoke
 cargo test -p barsmith --test registry_schema
 ```

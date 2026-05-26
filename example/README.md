@@ -4,7 +4,7 @@ This folder is a complete, open example of how an extension repository wires
 target logic into the Barsmith framework.
 
 - `crates/barsmith-example` is a thin CLI wrapper. It calls
-  `barsmith_bars::run_with_registry(...)` with the example registry.
+  `barsmith::run_with_registry(...)` with the example registry.
 - `crates/barsmith-example-targets` owns target-specific code, feature policy,
   and the target registry. It imports public extension contracts through
   `barsmith-sdk`.

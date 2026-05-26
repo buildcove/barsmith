@@ -1,6 +1,6 @@
 # Target Template
 
-Add targets in a wrapper target crate, not inside `barsmith-target-kit`.
+Add targets in a wrapper target crate, not inside `barsmith-sdk`.
 
 ## Files
 

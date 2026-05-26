@@ -20,13 +20,13 @@ RUSTFLAGS="-C target-cpu=native" cargo install \
 The workspace now lives under `crates/`:
 
 - `crates/barsmith-core`
-- `crates/barsmith-target-kit`
+- `crates/barsmith-sdk`
 - `crates/barsmith`
 - `crates/barsmith-bench`
 - `example/crates/barsmith-example`
 - `example/crates/barsmith-example-targets`
 
-Use package names such as `barsmith-core` and `barsmith-target-kit` with `cargo -p`.
+Use package names such as `barsmith-core` and `barsmith-sdk` with `cargo -p`.
 
 Trading indicators and feature blocks no longer live in framework crates. Public
 examples keep educational indicators under `example/`; private and third-party

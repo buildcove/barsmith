@@ -17,7 +17,7 @@ example/crates/barsmith-example-targets/src/
 `barsmith-example` is a thin binary that calls:
 
 ```rust
-barsmith_bars::run_with_registry(barsmith_example_targets::EXAMPLE_TARGET_REGISTRY);
+barsmith::run_with_registry(barsmith_example_targets::EXAMPLE_TARGET_REGISTRY);
 ```
 
 ## Example Target
@@ -102,7 +102,7 @@ Lower-level workflows can call:
 
 ```rust
 barsmith_sdk::prepare_dataset_with_options_and_registry(..., my_registry);
-barsmith_sdk::target_kit::features::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
+barsmith_sdk::features::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
 ```
 
 The registry is used only during preparation and catalog construction. The

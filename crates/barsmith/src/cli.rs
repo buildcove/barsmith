@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -19,7 +20,7 @@ use barsmith_core::protocol::ResearchStage;
 use barsmith_core::selection::{SelectionMode, SelectionPreset};
 #[cfg(test)]
 use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY as TEST_TARGET_REGISTRY;
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 
 pub const DEFAULT_CAPITAL_DOLLAR: f64 = 100_000.0;
 pub const DEFAULT_RISK_PCT_PER_TRADE: f64 = 1.0;
@@ -1023,14 +1024,28 @@ pub struct ResultsArgs {
 
 #[derive(Parser, Debug)]
 pub struct CombArgs {
-    /// Search workflow. The public binary supports bars; private wrappers can
-    /// route other workflows before delegating to this parser.
-    #[arg(long = "workflow", value_enum, default_value = "bars")]
-    pub workflow: CombWorkflowValue,
+    /// Source adapter used to prepare the target dataset.
+    #[arg(long = "source", value_enum, default_value = "csv_ohlcv")]
+    pub source: CombSourceValue,
 
-    /// Path to the input CSV file with OHLCV data
-    #[arg(long = "csv", value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
-    pub csv_path: PathBuf,
+    /// Source adapter configuration as one or more key=value pairs.
+    ///
+    /// For `--source csv_ohlcv`, pass `--source-config path=data.csv`.
+    #[arg(long = "source-config", num_args = 1.., value_name = "KEY=VALUE")]
+    pub source_config: Vec<String>,
+
+    /// Optional source adapter configuration file. Lines use key=value syntax;
+    /// blank lines and comments beginning with `#` are ignored.
+    #[arg(long = "source-config-file", value_hint = clap::ValueHint::FilePath)]
+    pub source_config_file: Option<PathBuf>,
+
+    /// Legacy shortcut for `--source csv_ohlcv --source-config path=<FILE>`.
+    #[arg(long = "csv", hide = true, value_name = "FILE", value_hint = clap::ValueHint::FilePath)]
+    pub csv_path: Option<PathBuf>,
+
+    /// Legacy workflow selector retained only for old bars commands.
+    #[arg(long = "workflow", value_enum, hide = true)]
+    pub workflow: Option<CombWorkflowValue>,
 
     /// Direction to analyze. Canonical ATR-stop targets require long or short.
     #[arg(long, default_value = "long")]
@@ -1039,6 +1054,18 @@ pub struct CombArgs {
     /// Target generator identifier
     #[arg(long)]
     pub target: String,
+
+    /// Target-specific configuration as one or more key=value pairs.
+    ///
+    /// Bars targets accept `direction`, `asset`, `position-sizing`,
+    /// and `stop-distance-column` here as a source/target style alternative
+    /// to the legacy top-level flags.
+    #[arg(long = "target-config", num_args = 1.., value_name = "KEY=VALUE")]
+    pub target_config: Vec<String>,
+
+    /// Optional target configuration file using key=value lines.
+    #[arg(long = "target-config-file", value_hint = clap::ValueHint::FilePath)]
+    pub target_config_file: Option<PathBuf>,
 
     /// Root directory for standardized run folders.
     ///
@@ -1302,6 +1329,38 @@ impl Cli {
 }
 
 impl CombArgs {
+    pub(crate) fn input_csv_path(&self) -> Result<PathBuf> {
+        let source_config = parse_cli_key_values(
+            self.source_config_file.as_ref(),
+            &self.source_config,
+            "source",
+        )?;
+        self.input_csv_path_from_config(&source_config)
+    }
+
+    fn input_csv_path_from_config(
+        &self,
+        source_config: &BTreeMap<String, String>,
+    ) -> Result<PathBuf> {
+        match self.source {
+            CombSourceValue::CsvOhlcv => {
+                let configured_path = source_config.get("path").map(PathBuf::from);
+                match (&self.csv_path, configured_path) {
+                    (Some(legacy), Some(configured)) if legacy != &configured => {
+                        Err(anyhow::anyhow!(
+                            "--csv and --source-config path=... both set different paths"
+                        ))
+                    }
+                    (Some(legacy), _) => Ok(legacy.clone()),
+                    (None, Some(configured)) => Ok(configured),
+                    (None, None) => Err(anyhow::anyhow!(
+                        "--source csv_ohlcv requires --source-config path=<csv> (or legacy --csv)"
+                    )),
+                }
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn into_config(self, output_dir: PathBuf) -> Result<Config> {
         self.into_config_with_registry(output_dir, TEST_TARGET_REGISTRY)
@@ -1312,15 +1371,20 @@ impl CombArgs {
         output_dir: PathBuf,
         registry: TargetRegistry,
     ) -> Result<Config> {
-        if !matches!(self.workflow, CombWorkflowValue::Bars) {
-            return Err(anyhow::anyhow!(
-                "public barsmith only supports --workflow bars; use a workflow wrapper for {}",
-                self.workflow.as_str()
-            ));
-        }
+        let source_config = parse_cli_key_values(
+            self.source_config_file.as_ref(),
+            &self.source_config,
+            "source",
+        )?;
+        let target_config = parse_cli_key_values(
+            self.target_config_file.as_ref(),
+            &self.target_config,
+            "target",
+        )?;
+        let input_csv = self.input_csv_path_from_config(&source_config)?;
         let include_date_start = parse_optional_date(self.date_start.as_deref())?;
         let include_date_end = parse_optional_date(self.date_end.as_deref())?;
-        let direction = self.direction.to_direction();
+        let direction = effective_direction(self.direction, &target_config)?;
         reject_ambiguous_direction_with_registry(&self.target, direction, registry)?;
         // Preset report modes pick their own size only when the user left
         // `--top-k` at the default.
@@ -1362,8 +1426,13 @@ impl CombArgs {
         let mut tick_value: Option<f64> = None;
         let mut margin_per_contract_dollar: Option<f64> = None;
 
+        let effective_asset = self
+            .asset
+            .clone()
+            .or_else(|| target_config.get("asset").cloned());
+
         if !self.no_costs {
-            if let Some(code) = &self.asset {
+            if let Some(code) = &effective_asset {
                 let asset = find_asset(code)
                     .ok_or_else(|| anyhow::anyhow!("Unknown asset code '{}'", code))?;
 
@@ -1389,7 +1458,7 @@ impl CombArgs {
                 let slippage = self.slippage_per_trade_dollar.unwrap_or(0.0);
                 effective_cost_dollar = Some(commission + slippage);
             }
-        } else if let Some(code) = &self.asset {
+        } else if let Some(code) = &effective_asset {
             // Targets still need the asset tick grid even when cost modeling is off.
             let asset =
                 find_asset(code).ok_or_else(|| anyhow::anyhow!("Unknown asset code '{}'", code))?;
@@ -1400,8 +1469,8 @@ impl CombArgs {
             margin_per_contract_dollar = Some(asset.margin_per_contract_dollar);
         }
 
-        let position_sizing = self.position_sizing.to_mode();
-        if matches!(position_sizing, PositionSizingMode::Contracts) && self.asset.is_none() {
+        let position_sizing = effective_position_sizing(self.position_sizing, &target_config)?;
+        if matches!(position_sizing, PositionSizingMode::Contracts) && effective_asset.is_none() {
             return Err(anyhow::anyhow!(
                 "--position-sizing contracts requires --asset so point/tick values are known"
             ));
@@ -1409,6 +1478,7 @@ impl CombArgs {
 
         let stop_distance_column = if matches!(position_sizing, PositionSizingMode::Contracts) {
             self.stop_distance_column
+                .or_else(|| target_config.get("stop-distance-column").cloned())
                 .or_else(|| inferred_stop_distance_column_with_registry(&self.target, registry))
         } else {
             None
@@ -1449,8 +1519,8 @@ impl CombArgs {
         let target = normalize_target(&self.target);
 
         Ok(Config {
-            input_csv: self.csv_path.clone(),
-            source_csv: Some(self.csv_path),
+            input_csv: input_csv.clone(),
+            source_csv: Some(input_csv),
             direction,
             target,
             output_dir,
@@ -1522,16 +1592,14 @@ impl CombArgs {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
-pub enum CombWorkflowValue {
-    Bars,
+pub enum CombSourceValue {
+    #[value(name = "csv_ohlcv", alias = "csv-ohlcv")]
+    CsvOhlcv,
 }
 
-impl CombWorkflowValue {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            CombWorkflowValue::Bars => "bars",
-        }
-    }
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+pub enum CombWorkflowValue {
+    Bars,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -1866,6 +1934,97 @@ where
     false
 }
 
+fn parse_cli_key_values(
+    config_file: Option<&PathBuf>,
+    inline_values: &[String],
+    kind: &str,
+) -> Result<BTreeMap<String, String>> {
+    let mut values = BTreeMap::new();
+    if let Some(path) = config_file {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("read {kind} config file {}", path.display()))?;
+        for (line_idx, raw_line) in text.lines().enumerate() {
+            let line = raw_line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() || line.starts_with('[') {
+                continue;
+            }
+            insert_cli_key_value(&mut values, line)
+                .with_context(|| format!("invalid {kind} config line {}", line_idx + 1))?;
+        }
+    }
+    for raw in inline_values {
+        insert_cli_key_value(&mut values, raw)
+            .with_context(|| format!("invalid {kind} config value"))?;
+    }
+    validate_source_target_config(kind, &values)?;
+    Ok(values)
+}
+
+fn insert_cli_key_value(values: &mut BTreeMap<String, String>, raw: &str) -> Result<()> {
+    let Some((key, value)) = raw.split_once('=') else {
+        return Err(anyhow::anyhow!("expected key=value syntax: {raw}"));
+    };
+    let key = key.trim();
+    let value = value.trim().trim_matches('"');
+    if key.is_empty() || value.is_empty() {
+        return Err(anyhow::anyhow!(
+            "expected non-empty key and value in key=value syntax: {raw}"
+        ));
+    }
+    values.insert(key.to_string(), value.to_string());
+    Ok(())
+}
+
+fn validate_source_target_config(kind: &str, values: &BTreeMap<String, String>) -> Result<()> {
+    let allowed: &[&str] = match kind {
+        "source" => &["path"],
+        "target" => &[
+            "direction",
+            "asset",
+            "position-sizing",
+            "stop-distance-column",
+        ],
+        _ => &[],
+    };
+    for key in values.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(anyhow::anyhow!(
+                "unsupported {kind} config key '{key}'; supported keys: {}",
+                allowed.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn effective_direction(
+    default_direction: DirectionValue,
+    target_config: &BTreeMap<String, String>,
+) -> Result<Direction> {
+    match target_config.get("direction").map(String::as_str) {
+        Some("long") => Ok(Direction::Long),
+        Some("short") => Ok(Direction::Short),
+        Some(value) => Err(anyhow::anyhow!(
+            "unsupported target config direction '{value}'; supported values: long, short"
+        )),
+        None => Ok(default_direction.to_direction()),
+    }
+}
+
+fn effective_position_sizing(
+    default_mode: PositionSizingValue,
+    target_config: &BTreeMap<String, String>,
+) -> Result<PositionSizingMode> {
+    match target_config.get("position-sizing").map(String::as_str) {
+        Some("fractional") => Ok(PositionSizingMode::Fractional),
+        Some("contracts") => Ok(PositionSizingMode::Contracts),
+        Some(value) => Err(anyhow::anyhow!(
+            "unsupported target config position-sizing '{value}'; supported values: fractional, contracts"
+        )),
+        None => Ok(default_mode.to_mode()),
+    }
+}
+
 fn parse_optional_date(value: Option<&str>) -> Result<Option<NaiveDate>> {
     match value {
         Some(raw) => {
@@ -1884,10 +2043,15 @@ mod tests {
 
     fn base_args() -> CombArgs {
         CombArgs {
-            workflow: CombWorkflowValue::Bars,
-            csv_path: PathBuf::from("dummy.csv"),
+            source: CombSourceValue::CsvOhlcv,
+            source_config: Vec::new(),
+            source_config_file: None,
+            csv_path: Some(PathBuf::from("dummy.csv")),
+            workflow: Some(CombWorkflowValue::Bars),
             direction: DirectionValue::Long,
             target: "atr_tp_atr_stop".to_string(),
+            target_config: Vec::new(),
+            target_config_file: None,
             runs_root: PathBuf::from(DEFAULT_RUNS_ROOT),
             dataset_id: None,
             run_id: None,
@@ -2026,6 +2190,34 @@ mod tests {
 
         assert!(args.no_r_per_1k_bars_retention);
         assert!(args.no_expectancy_retention);
+    }
+
+    #[test]
+    fn comb_accepts_source_and_target_config_shape() {
+        let cli = Cli::try_parse_from([
+            "barsmith",
+            "comb",
+            "--source",
+            "csv_ohlcv",
+            "--source-config",
+            "path=dummy.csv",
+            "--target",
+            "atr_tp_atr_stop",
+            "--target-config",
+            "direction=long",
+            "position-sizing=fractional",
+        ])
+        .expect("source/target config command should parse");
+
+        let Commands::Comb(args) = cli.command else {
+            panic!("expected comb command");
+        };
+        assert_eq!(args.source, CombSourceValue::CsvOhlcv);
+        assert_eq!(
+            args.input_csv_path().expect("source path"),
+            PathBuf::from("dummy.csv")
+        );
+        assert_eq!(args.target_config.len(), 2);
     }
 
     #[test]

@@ -5,8 +5,8 @@ use anyhow::Result;
 use barsmith_core::feature::FeatureCategory;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
 use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY;
-use barsmith_target_kit::features::FeatureCatalog;
-use barsmith_target_kit::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
+use barsmith_sdk::features::FeatureCatalog;
+use barsmith_sdk::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use tempfile::tempdir;
 
 fn make_config(csv_path: &Path, output_dir: &Path, enable_feature_pairs: bool) -> Config {

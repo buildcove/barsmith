@@ -34,7 +34,7 @@ use barsmith_core::artifact_io::{
     ParentDirSync, write_csv as write_csv_file_atomic, write_json_pretty as write_json_atomic,
     write_text as write_text_atomic,
 };
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 
 pub struct EvalRunResult {
     pub report: FormulaEvaluationReport,
@@ -1111,7 +1111,7 @@ mod tests {
     use super::*;
     use barsmith_core::Config;
     use barsmith_core::protocol::FormulaExportManifestDraft;
-    use barsmith_target_kit::{
+    use barsmith_sdk::{
         FeatureBlock, TargetFeatureSpec, TargetFrame, TargetMetadata, TargetRegistry,
     };
 

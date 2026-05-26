@@ -1,5 +1,5 @@
 use barsmith_example_targets::atr_tp_atr_stop::features::FEATURE_SPEC;
-use barsmith_target_kit::features::FeatureCatalog;
+use barsmith_sdk::features::FeatureCatalog;
 
 #[test]
 fn atr_example_boolean_catalog_is_the_public_demo_surface() {

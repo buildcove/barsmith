@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::Result;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
 use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY;
-use barsmith_target_kit::{CustomPipelineOptions, run_custom_pipeline_with_options_and_registry};
+use barsmith_sdk::{CustomPipelineOptions, run_custom_pipeline_with_options_and_registry};
 use polars::prelude::*;
 use polars_io::prelude::ParquetReader;
 use tempfile::tempdir;

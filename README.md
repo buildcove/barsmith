@@ -22,17 +22,9 @@ RUSTFLAGS="-C target-cpu=native" cargo install \
   --force
 ```
 
-Install the target-agnostic framework binary only when you are building your own
-wrapper:
-
-```bash
-RUSTFLAGS="-C target-cpu=native" cargo install \
-  --git https://github.com/latentedge/barsmith \
-  --tag v0.1.0-alpha.1 \
-  -p barsmith-cli \
-  --locked \
-  --force
-```
+When building your own wrapper, depend on `barsmith` and call
+`barsmith::run_with_registry(...)` from that wrapper binary. The framework crate
+is a reusable library, not a standalone production binary.
 
 `target-cpu=native` is the default performance recommendation for this project.
 Use a portable CPU target only when you intentionally distribute one binary
@@ -50,9 +42,10 @@ Dry-run against the synthetic sample dataset:
 
 ```bash
 cargo run --release -p barsmith-example -- comb \
-  --csv tests/data/ohlcv_tiny.csv \
-  --direction long \
+  --source csv_ohlcv \
+  --source-config path=tests/data/ohlcv_tiny.csv \
   --target atr_tp_atr_stop \
+  --target-config direction=long \
   --dataset-id tiny_sample \
   --run-id quickstart_dry \
   --max-depth 3 \
@@ -66,9 +59,10 @@ Run a small real exploration:
 
 ```bash
 cargo run --release -p barsmith-example -- comb \
-  --csv tests/data/ohlcv_tiny.csv \
-  --direction long \
+  --source csv_ohlcv \
+  --source-config path=tests/data/ohlcv_tiny.csv \
   --target atr_tp_atr_stop \
+  --target-config direction=long \
   --dataset-id tiny_sample \
   --run-id quickstart_real \
   --max-depth 3 \
@@ -100,9 +94,10 @@ performance captures.
 RUSTFLAGS="-C target-cpu=native" cargo build --release -p barsmith-example
 
 caffeinate -dimsu target/release/barsmith-example comb \
-  --csv ../algotrade/es_30m.csv \
-  --direction long \
+  --source csv_ohlcv \
+  --source-config path=../algotrade/es_30m.csv \
   --target atr_tp_atr_stop \
+  --target-config direction=long \
   --dataset-id es_30m_official \
   --run-id pre_2024_12_31_public_example \
   --max-depth 5 \
@@ -198,11 +193,8 @@ those gates explicitly, and the effective policy is persisted with the run.
 ```text
 crates/
   barsmith-core/        # search, formula evaluation, storage, run identity
-  barsmith-target-kit/  # target registry, feature-block API, target helpers
-  barsmith-sdk/         # stable extension SDK re-export surface
+  barsmith-sdk/         # source/target SDK, registry, feature blocks, helpers
   barsmith/             # shared target-agnostic CLI implementation library
-  barsmith-bars/        # OHLCV/bars workflow facade for wrapper binaries
-  barsmith-cli/         # official target-agnostic CLI package
   barsmith-bench/       # benchmark and regression gate
 
 example/
@@ -216,7 +208,7 @@ third-party wrappers own their own indicators, features, target policy, and run
 artifacts. Public crates must never depend on private crates.
 
 Companion repositories provide their own static `TargetRegistry` and call
-`barsmith_bars::run_with_registry(...)` from a wrapper binary. Target and
+`barsmith::run_with_registry(...)` from a wrapper binary. Target and
 feature crates should depend on `barsmith-sdk` for the public extension
 contracts. Target registration happens before preparation and catalog
 generation; the evaluator still receives plain prepared columns, so extension
@@ -227,7 +219,7 @@ crates.io publication is explicitly approved:
 
 ```toml
 [dependencies]
-barsmith_bars = { package = "barsmith-bars", git = "https://github.com/latentedge/barsmith", tag = "v0.1.0-alpha.1" }
+barsmith = { package = "barsmith", git = "https://github.com/latentedge/barsmith", tag = "v0.1.0-alpha.1" }
 barsmith_sdk = { package = "barsmith-sdk", git = "https://github.com/latentedge/barsmith", tag = "v0.1.0-alpha.1" }
 ```
 

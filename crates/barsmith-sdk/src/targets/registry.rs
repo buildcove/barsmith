@@ -347,7 +347,7 @@ impl TargetRegistry {
     fn unsupported_target_error(self, target: &str) -> anyhow::Error {
         if self.targets.is_empty() {
             return anyhow!(
-                "Unsupported target '{target}'. This binary has no configured targets. Use a target wrapper binary or call barsmith_bars::run_with_registry(...) with a registry from your target crate."
+                "Unsupported target '{target}'. This binary has no configured targets. Use a target wrapper binary or call barsmith::run_with_registry(...) with a registry from your target crate."
             );
         }
         anyhow!(

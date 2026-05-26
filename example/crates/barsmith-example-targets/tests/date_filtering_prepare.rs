@@ -3,7 +3,7 @@ use std::fs;
 use anyhow::Result;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
 use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY;
-use barsmith_target_kit::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
+use barsmith_sdk::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use chrono::NaiveDate;
 use polars::prelude::*;
 use polars_io::prelude::CsvReadOptions;

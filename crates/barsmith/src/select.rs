@@ -6,7 +6,7 @@ use barsmith_core::protocol::{
     ResearchProtocol, load_json, parse_manifest_date, validate_protocol, validate_protocol_binding,
 };
 use barsmith_core::storage::{ResultQuery, query_result_store};
-use barsmith_target_kit::TargetRegistry;
+use barsmith_sdk::TargetRegistry;
 
 use crate::cli::{
     DEFAULT_CAPITAL_DOLLAR, DEFAULT_RISK_PCT_PER_TRADE, EvalFormulasArgs, FrsScopeValue,

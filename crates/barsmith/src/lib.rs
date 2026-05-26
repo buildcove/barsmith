@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
-use barsmith_target_kit::{
+use barsmith_sdk::{
     CustomPipelineOptions, PUBLIC_TARGET_REGISTRY, TargetRegistry,
     run_custom_pipeline_with_options_and_registry,
 };
