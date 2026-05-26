@@ -149,7 +149,9 @@ pub(super) fn audit_continuous_definitions(df: &DataFrame, feature_spec: TargetF
         for name in &missing {
             info!("   - {}", name);
         }
-        info!("Add these to the engineer or remove them from the target feature spec");
+        info!(
+            "Add these to the target-owned feature blocks or remove them from the target feature spec"
+        );
     }
 
     if !non_numeric_or_binary.is_empty() {
@@ -215,7 +217,9 @@ pub(super) fn audit_boolean_definitions(df: &DataFrame, feature_spec: TargetFeat
         for name in &missing {
             info!("   - {}", name);
         }
-        info!("Add these flags to the engineer or remove them from the target feature spec");
+        info!(
+            "Add these flags to the target-owned feature blocks or remove them from the target feature spec"
+        );
     }
 
     if !non_boolean.is_empty() {
