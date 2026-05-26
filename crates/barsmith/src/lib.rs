@@ -1,7 +1,10 @@
+mod catalog;
 mod cli;
 mod eval_formulas;
+mod pipeline;
 #[cfg(feature = "plotting")]
 mod plot;
+mod prepare;
 mod protocol_cmd;
 mod results;
 mod select;
@@ -14,11 +17,17 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
-use barsmith_sdk::{
-    CustomPipelineOptions, PUBLIC_TARGET_REGISTRY, TargetRegistry,
+use barsmith_sdk::{PUBLIC_TARGET_REGISTRY, TargetRegistry};
+pub use catalog::{FeatureCatalog, empty_target_output_catalog};
+use cli::{Cli, Commands};
+pub use pipeline::{
+    CustomPipelineOptions, run_custom_pipeline, run_custom_pipeline_with_options,
     run_custom_pipeline_with_options_and_registry,
 };
-use cli::{Cli, Commands};
+pub use prepare::{
+    PrepareDatasetOptions, prepare_dataset, prepare_dataset_with_options,
+    prepare_dataset_with_options_and_registry,
+};
 use tracing_appender::non_blocking;
 use tracing_subscriber::{EnvFilter, prelude::*};
 

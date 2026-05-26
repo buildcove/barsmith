@@ -2,38 +2,36 @@ use std::collections::{BTreeSet, HashMap};
 #[cfg(test)]
 use std::path::Path;
 
-use crate::feature_policy::{EnabledNumericFeature, FeaturePolicy};
-#[cfg(test)]
-use crate::targets::registry::PUBLIC_TARGET_REGISTRY;
-use crate::targets::registry::{TargetFeatureSpec, TargetRegistry};
 #[cfg(test)]
 use anyhow::Context;
 use anyhow::{Result, anyhow};
-use barsmith_core::feature::{ComparisonOperator, ComparisonSpec, FeatureDescriptor};
 use polars::prelude::*;
 #[cfg(test)]
 use polars_io::prelude::CsvReadOptions;
 use tracing::info;
+
+use crate::catalog::feature_policy::{EnabledNumericFeature, FeaturePolicy};
+use crate::catalog::feature_spec::{TargetFeatureSpec, TargetOutputCatalog};
+use crate::feature::{ComparisonOperator, ComparisonSpec, FeatureDescriptor};
 
 pub struct ThresholdCatalog {
     pub descriptors: Vec<FeatureDescriptor>,
     pub specs: HashMap<String, ComparisonSpec>,
 }
 
-pub fn generate_threshold_catalog_from_frame_with_registry(
+pub fn generate_threshold_catalog_from_frame(
     df: &DataFrame,
     dataset_label: &str,
-    target: &str,
-    registry: TargetRegistry,
+    policy: &FeaturePolicy,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
     enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
-    let policy = registry.feature_policy(target)?;
     generate_threshold_catalog_from_frame_and_policy(
         df,
         dataset_label,
-        &policy,
-        registry,
+        policy,
+        target_outputs,
         feature_spec,
         enumeration_compat_features,
     )
@@ -44,20 +42,20 @@ fn generate_threshold_catalog_from_policy_json(
     dataset_path: &Path,
     policy_json: &str,
 ) -> Result<ThresholdCatalog> {
-    generate_threshold_catalog_from_policy_json_with_registry(
+    generate_threshold_catalog_from_policy_json_with_outputs(
         dataset_path,
         policy_json,
-        PUBLIC_TARGET_REGISTRY,
+        &TargetOutputCatalog::empty(),
         TargetFeatureSpec::new("", "", &[], &[], &[], &[], &[]),
         &BTreeSet::new(),
     )
 }
 
 #[cfg(test)]
-fn generate_threshold_catalog_from_policy_json_with_registry(
+fn generate_threshold_catalog_from_policy_json_with_outputs(
     dataset_path: &Path,
     policy_json: &str,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
     enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
@@ -75,7 +73,7 @@ fn generate_threshold_catalog_from_policy_json_with_registry(
         &df,
         &dataset_display,
         &policy,
-        registry,
+        target_outputs,
         feature_spec,
         enumeration_compat_features,
     )
@@ -85,13 +83,13 @@ fn generate_threshold_catalog_from_frame_and_policy(
     df: &DataFrame,
     dataset_display: &str,
     policy: &FeaturePolicy,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
     enumeration_compat_features: &BTreeSet<String>,
 ) -> Result<ThresholdCatalog> {
     let numeric_features = policy.enabled_numeric_features(enumeration_compat_features)?;
 
-    audit_feature_policy_vs_continuous(policy, &numeric_features, registry, feature_spec);
+    audit_feature_policy_vs_continuous(policy, &numeric_features, target_outputs, feature_spec);
     info!(
         dataset = %dataset_display,
         rows = df.height(),
@@ -112,7 +110,7 @@ fn generate_threshold_catalog_from_frame_and_policy(
     let mut summaries: Vec<ThresholdSummary> = Vec::new();
 
     for config in numeric_features.iter() {
-        if registry.is_target_output_column(&config.name) {
+        if target_outputs.is_target_output_column(&config.name) {
             continue;
         }
         let Ok(series) = df.column(&config.name) else {
@@ -214,7 +212,7 @@ fn generate_threshold_catalog_from_frame_and_policy(
         // thresholds. Emit one generic predicate so downstream code can still
         // exercise FeatureVsConstant behavior.
         if let Some(series) = df.columns().iter().find(|s| {
-            !registry.is_target_output_column(s.name().as_str())
+            !target_outputs.is_target_output_column(s.name().as_str())
                 && matches!(s.dtype(), DataType::Float32 | DataType::Float64)
         }) {
             if let Ok(values) = series.f64() {
@@ -262,7 +260,7 @@ fn generate_threshold_catalog_from_frame_and_policy(
 fn audit_feature_policy_vs_continuous(
     policy: &FeaturePolicy,
     numeric_features: &[EnabledNumericFeature],
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
 ) {
     let disabled = policy.hard_disabled_features();
@@ -271,7 +269,7 @@ fn audit_feature_policy_vs_continuous(
         .features
         .keys()
         .map(|name| name.as_str())
-        .filter(|name| registry.is_target_output_column(name))
+        .filter(|name| target_outputs.is_target_output_column(name))
         .collect();
     target_outputs.sort_unstable();
 
@@ -519,12 +517,9 @@ fn format_threshold_value(value: f64) -> String {
 mod tests {
     use super::{
         calculate_optimal_increment, generate_threshold_catalog_from_policy_json,
-        generate_threshold_catalog_from_policy_json_with_registry,
+        generate_threshold_catalog_from_policy_json_with_outputs,
     };
-    use crate::targets::TargetFrame;
-    use crate::targets::registry::{TargetFeatureSpec, TargetMetadata, TargetRegistry};
-    use anyhow::Result;
-    use barsmith_core::Config;
+    use crate::catalog::{TargetFeatureSpec, TargetOutputCatalog, TargetOutputSpec};
     use std::fs;
     use std::path::PathBuf;
 
@@ -538,22 +533,11 @@ mod tests {
         &[],
     );
 
-    static TEST_TARGETS: [TargetMetadata; 1] = [TargetMetadata::new(
-        "atr_tp_atr_stop",
-        false,
-        Some("atr_tp_atr_stop_risk"),
-        "{}",
-        TEST_FEATURE_SPEC,
-        &[],
-        noop_attach,
-    )];
-
-    fn noop_attach(_frame: &mut TargetFrame<'_>, _config: &Config) -> Result<()> {
-        Ok(())
-    }
-
-    fn test_registry() -> TargetRegistry {
-        TargetRegistry::new(&TEST_TARGETS, Some("atr_tp_atr_stop"))
+    fn test_target_outputs() -> TargetOutputCatalog {
+        TargetOutputCatalog::new(vec![TargetOutputSpec::new(
+            "atr_tp_atr_stop",
+            Some("atr_tp_atr_stop_risk"),
+        )])
     }
 
     #[test]
@@ -635,10 +619,10 @@ mod tests {
         }
         "#;
 
-        let catalog = generate_threshold_catalog_from_policy_json_with_registry(
+        let catalog = generate_threshold_catalog_from_policy_json_with_outputs(
             &csv_path,
             policy_json,
-            test_registry(),
+            &test_target_outputs(),
             TEST_FEATURE_SPEC,
             &std::collections::BTreeSet::new(),
         )

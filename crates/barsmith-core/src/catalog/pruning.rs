@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
 
-use barsmith_core::feature::{FeatureCategory, FeatureDescriptor};
 use polars::prelude::*;
 use tracing::info;
 
 use super::series_kind::boolean_mask_from_series;
+use crate::feature::{FeatureCategory, FeatureDescriptor};
 
 pub(super) fn prune_boolean_constants_and_duplicates(
     descriptors: Vec<FeatureDescriptor>,

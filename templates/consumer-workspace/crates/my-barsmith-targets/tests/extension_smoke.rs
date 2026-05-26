@@ -1,9 +1,10 @@
 use std::fs;
 
 use anyhow::Result;
+use barsmith::{
+    FeatureCatalog, PrepareDatasetOptions, prepare_dataset_with_options_and_registry,
+};
 use barsmith_core::{Config, Direction, ReportMetricsMode};
-use barsmith_sdk::features::FeatureCatalog;
-use barsmith_sdk::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use my_barsmith_targets::TARGET_REGISTRY;
 use polars_io::SerReader;
 use polars_io::prelude::CsvReadOptions;

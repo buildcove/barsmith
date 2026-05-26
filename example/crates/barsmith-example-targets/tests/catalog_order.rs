@@ -2,11 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::Result;
+use barsmith::{FeatureCatalog, PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use barsmith_core::feature::FeatureCategory;
 use barsmith_core::{Config, Direction, ReportMetricsMode};
 use barsmith_example_targets::EXAMPLE_TARGET_REGISTRY;
-use barsmith_sdk::features::FeatureCatalog;
-use barsmith_sdk::{PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use tempfile::tempdir;
 
 fn make_config(csv_path: &Path, output_dir: &Path, enable_feature_pairs: bool) -> Config {

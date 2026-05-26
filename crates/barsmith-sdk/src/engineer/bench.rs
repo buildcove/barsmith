@@ -1,5 +1,4 @@
-use crate::targets::common::barrier::compute_atr_bracket_target_resolution;
-use barsmith_core::Direction;
+use barsmith_core::{Direction, portfolio::barrier::compute_atr_bracket_target_resolution};
 
 pub fn benchmark_atr_bracket_checksum(rows: usize, repeats: usize) -> f64 {
     let rows = rows.max(2);

@@ -3,13 +3,12 @@ use std::collections::HashSet;
 use polars::prelude::*;
 use tracing::info;
 
-use super::is_target_output_column_with_registry;
 use super::series_kind::is_binary_01_series;
-use crate::targets::registry::{TargetFeatureSpec, TargetRegistry};
+use crate::catalog::feature_spec::{TargetFeatureSpec, TargetOutputCatalog};
 
 pub(super) fn audit_boolean_coverage(
     df: &DataFrame,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
 ) {
     let known: HashSet<&str> = feature_spec.boolean_features.iter().copied().collect();
@@ -17,7 +16,7 @@ pub(super) fn audit_boolean_coverage(
 
     for series in df.columns() {
         let name = series.name().as_str();
-        if known.contains(name) || is_target_output_column_with_registry(name, registry) {
+        if known.contains(name) || target_outputs.is_target_output_column(name) {
             continue;
         }
         match series.dtype() {
@@ -70,7 +69,7 @@ pub(super) fn audit_boolean_coverage(
 
 pub(super) fn audit_continuous_coverage(
     df: &DataFrame,
-    registry: TargetRegistry,
+    target_outputs: &TargetOutputCatalog,
     feature_spec: TargetFeatureSpec,
 ) {
     let known_ranges: HashSet<&str> = feature_spec.continuous_features.iter().copied().collect();
@@ -78,7 +77,7 @@ pub(super) fn audit_continuous_coverage(
 
     for series in df.columns() {
         let name = series.name().as_str();
-        if known_ranges.contains(name) || is_target_output_column_with_registry(name, registry) {
+        if known_ranges.contains(name) || target_outputs.is_target_output_column(name) {
             continue;
         }
         match series.dtype() {

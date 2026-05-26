@@ -354,6 +354,20 @@ BARSMITH_PERF_REPORT=target/barsmith-bench/current.json \
 scripts/performance_gate.sh
 ```
 
+Performance comparisons have two identity modes. `same-commit` requires an
+identical clean git SHA and is useful when validating repeatability of one
+baseline. `candidate-commit` is the normal before/after refactor mode: it
+allows the candidate SHA to differ from the locked baseline while still
+rejecting dirty trees, workload drift, compiler/profile drift, fixture drift,
+device-mode drift, and output identity drift.
+
+```bash
+BARSMITH_PERF_COMPARISON_CONTEXT=candidate-commit \
+BARSMITH_PERF_BASELINE=target/perf/baselines/<baseline>.json \
+BARSMITH_PERF_REPORT=target/perf/candidates/<candidate>.json \
+scripts/performance_gate.sh
+```
+
 The gate reports median, p95, and mean deltas. Median uses the average of the
 two middle timing samples when the sample count is even. Negative numbers are
 faster than baseline. Positive numbers are slower and should be justified or
@@ -395,20 +409,25 @@ attributed to code when the fixture, policy, or runtime settings changed.
 
 Comparison artifacts are intentionally fail-closed. Report-level identity
 checks guard the machine, compiler, target triple, build profile, Rust flags,
-Cargo features, and relevant environment. Each benchmark row also carries its
-own workload identity, including fixture tier/label/hash, command, sample
-counts, warmups, iterations per sample, and regression policy. A row-level
-identity mismatch is reported as `workload-mismatch`, not as a performance
-regression, because the numbers are no longer comparable. Empty reports and
-duplicate `suite::benchmark` rows are rejected before comparison. Benchmark
-rows with impossible sample counts, non-finite timing fields, negative budgets,
-or inconsistent min/median/p95/mean/max relationships are also rejected so
-malformed evidence cannot silently pass or overwrite baseline rows. The
-comparison budget arguments themselves must also be finite and non-negative.
-Benchmark run workload sizes such as samples, depth, max combinations, batch
-size, and worker count must be greater than zero at both CLI parsing and runner
-boundaries. The performance-gate shell wrapper validates the same
-environment-driven numeric knobs before building release binaries, so malformed
+Cargo features, and relevant environment. Comparison JSON and Markdown also
+include an identity breakdown that separates workload, runtime, dependency
+repo, output, and source/target identity. Public benchmark reports do not yet
+emit a first-class output checksum, so that field is reported as `n/a` and
+must be covered by the relevant golden/checksum tests for output-sensitive
+changes. Each benchmark row also carries its own workload identity, including
+fixture tier/label/hash, command, sample counts, warmups, iterations per sample,
+and regression policy. A row-level identity mismatch is reported as
+`workload-mismatch`, not as a performance regression, because the numbers are no
+longer comparable. Empty reports and duplicate `suite::benchmark` rows are
+rejected before comparison. Benchmark rows with impossible sample counts,
+non-finite timing fields, negative budgets, or inconsistent
+min/median/p95/mean/max relationships are also rejected so malformed evidence
+cannot silently pass or overwrite baseline rows. The comparison budget
+arguments themselves must also be finite and non-negative. Benchmark run
+workload sizes such as samples, depth, max combinations, batch size, and worker
+count must be greater than zero at both CLI parsing and runner boundaries. The
+performance-gate shell wrapper validates the same environment-driven numeric
+knobs before building release binaries, so malformed
 values fail before producing artifacts. The benchmark smoke wrapper applies the
 same preflight to its environment overrides because smoke reports are still
 performance evidence. Suite and device selectors are also validated before the

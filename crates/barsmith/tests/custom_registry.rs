@@ -2,11 +2,10 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::Result;
+use barsmith::{FeatureCatalog, PrepareDatasetOptions, prepare_dataset_with_options_and_registry};
 use barsmith_core::{Config, Direction, ReportMetricsMode};
-use barsmith_sdk::features::FeatureCatalog;
 use barsmith_sdk::{
-    FeatureBlock, FeatureFrame, PrepareDatasetOptions, TargetFeatureSpec, TargetFrame,
-    TargetMetadata, TargetRegistry, prepare_dataset_with_options_and_registry,
+    FeatureBlock, FeatureFrame, TargetFeatureSpec, TargetFrame, TargetMetadata, TargetRegistry,
 };
 use polars::prelude::*;
 use polars_io::prelude::CsvReadOptions;
@@ -26,12 +25,12 @@ const EXTENSION_FEATURE_POLICY: &str = r#"
     "close": {
       "kind": "numeric",
       "description": "Smoke-test close threshold for extension registries",
-      "search": { "min": "auto", "max": "auto", "increment": "auto", "operators": [">"] }
+      "search": { "min": 100.0, "max": 103.0, "increment": 1.0, "operators": [">"] }
     },
     "user_gap_from_prev_close_pct": {
       "kind": "numeric",
       "description": "Custom numeric feature owned by the extension target",
-      "search": { "min": "auto", "max": "auto", "increment": "auto", "operators": [">"] }
+      "search": { "min": 0.0, "max": 0.02, "increment": 0.01, "operators": [">"] }
     },
     "extension_probe": {
       "kind": "numeric",
@@ -244,6 +243,23 @@ timestamp,open,high,low,close,volume
             .keys()
             .all(|name| !name.contains(EXTENSION_TARGET_ID)),
         "extension target outputs must stay out of scalar feature predicates"
+    );
+    let descriptor_names: Vec<&str> = catalog
+        .descriptors
+        .iter()
+        .map(|descriptor| descriptor.name.as_str())
+        .collect();
+    assert_eq!(
+        descriptor_names,
+        vec![
+            "user_large_gap_up",
+            "close>100.0",
+            "close>101.0",
+            "close>102.0",
+            "user_gap_from_prev_close_pct>0.0",
+            "user_gap_from_prev_close_pct>0.01",
+        ],
+        "custom target descriptor order must remain boolean, then scalar thresholds, with target outputs excluded"
     );
 
     Ok(())

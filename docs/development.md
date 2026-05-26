@@ -65,7 +65,7 @@ install smoke root.
 - Keep hot paths allocation-aware and benchmarked.
 - Prefer target-owned `feature_policy.json` files.
 - Keep indicator and feature logic in the wrapper target crate that owns it.
-- Keep target-kit reusable, target-agnostic, and free of trading indicators.
+- Keep reusable framework helpers target-agnostic and free of trading indicators.
 - Keep concrete public examples under `example/`.
 - Keep private research and real artifacts outside this public repository.
 

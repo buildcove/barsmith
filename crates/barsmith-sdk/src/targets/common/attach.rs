@@ -1,9 +1,7 @@
 use anyhow::{Context, Result, anyhow};
-use barsmith_core::{Direction, config::Config};
+use barsmith_core::{Direction, config::Config, portfolio::barrier::TargetResolution};
 use chrono::{DateTime, Utc};
 use polars::prelude::*;
-
-use super::barrier::TargetResolution;
 
 pub type TargetTuple = (
     Vec<bool>,
@@ -13,17 +11,6 @@ pub type TargetTuple = (
     Vec<Option<usize>>,
     Vec<Option<usize>>,
 );
-
-pub type AtrStopTargetFn = fn(
-    &[f64],
-    &[f64],
-    &[f64],
-    &[f64],
-    &[f64],
-    Option<f64>,
-    Option<usize>,
-    Direction,
-) -> TargetResolution;
 
 pub struct TargetFrame<'a> {
     frame: &'a mut DataFrame,
@@ -221,7 +208,7 @@ impl<'a> TargetFrame<'a> {
         Ok(())
     }
 
-    pub(crate) fn write_atr_stop_target(
+    pub fn write_risk_target_resolution(
         &mut self,
         id: &str,
         direction: Direction,
@@ -259,44 +246,9 @@ impl<'a> TargetFrame<'a> {
     }
 }
 
-pub fn attach_atr_stop(
-    frame: &mut TargetFrame<'_>,
-    config: &Config,
-    id: &str,
-    compute: AtrStopTargetFn,
-) -> Result<()> {
-    let open = frame.column_with_nans("open")?;
-    let high = frame.column_with_nans("high")?;
-    let low = frame.column_with_nans("low")?;
-    let close = frame.column_with_nans("close")?;
-    let atr_values = frame
-        .column_with_nans("atr")
-        .with_context(|| missing_atr_context(id))?;
-    let resolve_end_idx = frame.resolve_end_idx(config)?;
-    let target = compute(
-        &open,
-        &high,
-        &low,
-        &close,
-        &atr_values,
-        config.tick_size,
-        resolve_end_idx,
-        config.direction,
-    );
-
-    frame.write_atr_stop_target(id, config.direction, target, &open, &close)
-}
-
 pub(crate) fn options_to_i64(values: Vec<Option<usize>>) -> Vec<Option<i64>> {
     values
         .into_iter()
         .map(|value| value.map(|idx| idx as i64))
         .collect()
-}
-
-pub(crate) fn missing_atr_context(target_name: &str) -> String {
-    format!(
-        "Missing required 'atr' column for {target_name} target. Re-generate the engineered dataset \
-         with --ack-source-change or choose a fresh --run-id so 'atr' is present."
-    )
 }

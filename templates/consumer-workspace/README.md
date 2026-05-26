@@ -7,6 +7,7 @@ It includes:
 
 - `my-barsmith`: wrapper binary,
 - `my-barsmith-targets`: target registry crate,
+- a custom source registration snippet using `SourceRegistry`,
 - a custom indicator: `gap_from_previous_close_pct`,
 - a custom numeric feature: `user_gap_from_prev_close_pct`,
 - a custom boolean feature: `user_large_gap_up`,
@@ -21,6 +22,23 @@ consumer installs.
 The important dependency boundary is:
 
 - wrapper binaries depend on `barsmith`,
-- target and indicator crates depend on `barsmith-sdk`,
+- source, target, and indicator crates depend on `barsmith-sdk`,
 - private or third-party code does not need to import internal framework crates
   unless it is writing tests against internals.
+
+Minimal custom source registration:
+
+```rust
+use barsmith_sdk::{SourceDefinition, SourceRegistry};
+
+pub const SOURCES: &[SourceDefinition] =
+    &[SourceDefinition::new("my_source", "My source adapter")];
+
+pub fn source_registry() -> SourceRegistry {
+    SourceRegistry::new(SOURCES, Some("my_source"))
+}
+```
+
+Source registries are cold-path wrapper metadata. They describe source adapters
+and source-owned config before preparation; targets still own feature policy,
+feature blocks, and target attachment.

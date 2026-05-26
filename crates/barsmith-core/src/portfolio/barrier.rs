@@ -9,6 +9,9 @@ mod highlow;
 mod resolution;
 mod tick;
 
+#[cfg(test)]
+mod tests;
+
 pub use highlow::{
     compute_atr_bracket_target_resolution, compute_atr_multiple_bracket_target_resolution,
 };

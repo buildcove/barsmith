@@ -77,6 +77,7 @@ Wrapper repositories should follow the example shape:
 
 ```text
 crates/<wrapper-cli>/
+crates/<wrapper-sources>/   # optional, when a wrapper owns non-CSV sources
 crates/<wrapper-targets>/
   src/indicators/
   src/features/
@@ -98,16 +99,29 @@ pub const MY_TARGET_REGISTRY: TargetRegistry =
     TargetRegistry::new(TARGETS, Some(my_target::ID));
 ```
 
-Lower-level workflows can call:
+App-runner workflows can call:
 
 ```rust
-barsmith_sdk::prepare_dataset_with_options_and_registry(..., my_registry);
-barsmith_sdk::features::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
+barsmith::prepare_dataset_with_options_and_registry(..., my_registry);
+barsmith::run_custom_pipeline_with_options_and_registry(..., my_registry);
+```
+
+Catalog-only extension tests can still build descriptors through the app-runner
+catalog helper:
+
+```rust
+barsmith::FeatureCatalog::build_with_dataset_and_registry(..., my_registry);
 ```
 
 The registry is used only during preparation and catalog construction. The
 combination evaluator works on prepared columns and feature descriptors, so
 extension support does not add target dispatch to the hot search path.
+
+Wrappers that own non-public data adapters should also expose a static
+`SourceRegistry` from their source crate and route commands such as
+`comb --source my_source` before preparation. Source registries describe
+available adapters and source-owned config keys; target registries still own
+feature policy, target attachment, risk columns, and feature blocks.
 
 Proprietary targets and research-only indicators belong in a separate private
 repository that depends on public Barsmith by Git tag, revision, or local path.

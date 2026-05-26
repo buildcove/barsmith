@@ -325,4 +325,110 @@ mod tests {
             .to_string();
         assert!(err.contains("unknown feature 'missing'"));
     }
+
+    #[test]
+    fn validation_rejects_schema_kind_and_target_mismatches() {
+        let invalid_schema = FeaturePolicy::parse(
+            r#"
+            {
+              "schema_version": 2,
+              "kind": "barsmith_feature_policy",
+              "target": "sample",
+              "features": {}
+            }
+            "#,
+            "sample",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(invalid_schema.contains("unsupported schema_version 2"));
+
+        let invalid_kind = FeaturePolicy::parse(
+            r#"
+            {
+              "schema_version": 1,
+              "kind": "other_policy",
+              "target": "sample",
+              "features": {}
+            }
+            "#,
+            "sample",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(invalid_kind.contains("has kind 'other_policy'"));
+
+        let invalid_target = FeaturePolicy::parse(
+            r#"
+            {
+              "schema_version": 1,
+              "kind": "barsmith_feature_policy",
+              "target": "wrong",
+              "features": {}
+            }
+            "#,
+            "sample",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(invalid_target.contains("target 'wrong' does not match registry target 'sample'"));
+    }
+
+    #[test]
+    fn validation_rejects_incomplete_enabled_numeric_feature() {
+        let err = FeaturePolicy::parse(
+            r#"
+            {
+              "schema_version": 1,
+              "kind": "barsmith_feature_policy",
+              "target": "sample",
+              "features": {
+                "rank_score": {
+                  "kind": "numeric",
+                  "search": {
+                    "operators": [">="]
+                  }
+                }
+              }
+            }
+            "#,
+            "sample",
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains("numeric feature 'rank_score' is enabled"));
+        assert!(err.contains("incomplete threshold settings"));
+    }
+
+    #[test]
+    fn validation_rejects_hard_disabled_features_without_reason() {
+        let err = FeaturePolicy::parse(
+            r#"
+            {
+              "schema_version": 1,
+              "kind": "barsmith_feature_policy",
+              "target": "sample",
+              "features": {
+                "rank_score": {
+                  "kind": "numeric",
+                  "search": {
+                    "state": "hard_disabled",
+                    "min": 0.0,
+                    "max": 1.0,
+                    "increment": 0.1,
+                    "operators": [">="]
+                  }
+                }
+              }
+            }
+            "#,
+            "sample",
+        )
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains("hard-disables 'rank_score'"));
+        assert!(err.contains("does not explain why"));
+    }
 }

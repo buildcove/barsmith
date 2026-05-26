@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const BENCH_REPORT_SCHEMA_VERSION: u32 = 1;
-pub const BENCH_COMPARISON_SCHEMA_VERSION: u32 = 3;
+pub const BENCH_COMPARISON_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -85,6 +85,22 @@ impl std::fmt::Display for ComparisonStatus {
             Self::ReviewRequired => formatter.write_str("review-required"),
             Self::MissingBaseline => formatter.write_str("missing-baseline"),
             Self::MissingCandidate => formatter.write_str("missing-candidate"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ComparisonContext {
+    SameCommit,
+    CandidateCommit,
+}
+
+impl std::fmt::Display for ComparisonContext {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SameCommit => formatter.write_str("same-commit"),
+            Self::CandidateCommit => formatter.write_str("candidate-commit"),
         }
     }
 }
@@ -175,14 +191,28 @@ pub struct BenchmarkComparisonReport {
     pub generated_at: String,
     pub baseline: String,
     pub candidate: String,
+    pub comparison_context: ComparisonContext,
     pub median_budget_pct: f64,
     pub p95_budget_pct: f64,
     #[serde(default)]
     pub workload_identity_match: Option<bool>,
     #[serde(default)]
     pub workload_identity_notes: Vec<String>,
+    #[serde(default)]
+    pub identity_breakdown: BenchmarkIdentityBreakdown,
     pub status: ComparisonReportStatus,
     pub results: Vec<BenchmarkComparison>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BenchmarkIdentityBreakdown {
+    pub workload_identity_match: Option<bool>,
+    pub runtime_identity_match: Option<bool>,
+    pub dependency_repo_identity_match: Option<bool>,
+    pub output_identity_match: Option<bool>,
+    pub source_target_identity_match: Option<bool>,
+    #[serde(default)]
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

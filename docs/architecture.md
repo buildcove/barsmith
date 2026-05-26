@@ -5,9 +5,9 @@ runs and GitHub-tag installation.
 
 ```text
 crates/
-  barsmith-core/        # search, formula evaluation, stats, storage, protocol
-  barsmith-sdk/         # source/target SDK, registry, feature blocks, helpers
-  barsmith/             # shared target-agnostic CLI implementation library
+  barsmith-core/        # search, catalog planning, formula evaluation, storage
+  barsmith-sdk/         # extension contracts, registry, feature blocks, helpers
+  barsmith/             # shared target-agnostic CLI and app-runner library
   barsmith-bench/       # benchmark runner and regression gate
 
 example/
@@ -18,14 +18,15 @@ example/
 ## Boundaries
 
 - `barsmith-core` is target-agnostic. It owns prepared-dataset loading,
+  effective catalog planning, threshold and pairwise predicate planning,
   combination enumeration, formula evaluation, storage, resume, and research
   protocol types.
 - `barsmith-sdk` is the public extension surface. It owns source/target
-  contracts, the target registry API, reusable target helpers, target-owned
-  feature specs, prepare-time `FeatureBlock` orchestration, and preparation
-  APIs used by wrapper crates.
-- `barsmith` owns the shared CLI implementation library used by wrapper
-  binaries.
+  contracts, the source and target registry APIs, reusable target helpers,
+  target-owned feature specs, and prepare-time `FeatureBlock` contracts used by
+  wrapper crates.
+- `barsmith` owns the shared CLI and app-runner implementation used by wrapper
+  binaries, including preparation entrypoints and `run_custom_pipeline*`.
 - `barsmith-bench` provides synthetic benchmarks and performance regression
   comparisons.
 - `example/` proves the extension shape without baking a strategy into the
@@ -35,16 +36,19 @@ The public repo must not depend on private crates. Proprietary extensions live
 in a separate private repository and depend on public Barsmith by Git reference
 or local path during development.
 
-The extension boundary is static, not runtime-loaded: targets register
-`TargetMetadata`, a feature spec, and an attach function at compile time. The
-heavy permutation evaluator receives an ordinary prepared CSV and feature
-catalog, so target extensibility stays out of the hot search loop.
+The extension boundary is static, not runtime-loaded: sources register
+`SourceDefinition` metadata, while targets register `TargetMetadata`, a feature
+spec, and an attach function at compile time. Wrapper binaries route source
+commands before preparation. The heavy permutation evaluator receives an
+ordinary prepared CSV and feature catalog, so source/target extensibility stays
+out of the hot search loop.
 
 ## Runtime Shape
 
 `comb` reads raw OHLCV CSV, prepares a target-specific dataset through the
-registry, then hands a columnar prepared dataset to `barsmith-core`. The search
-hot path stays free of target-specific branching.
+registry, then hands a columnar prepared dataset and core-owned catalog context
+to `barsmith-core`. The search hot path stays free of target-specific
+branching.
 
 Combination search has two evaluation stages:
 
