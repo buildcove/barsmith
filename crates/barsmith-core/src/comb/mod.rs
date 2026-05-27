@@ -1,9 +1,9 @@
-//! Domain-neutral comb runtime contracts.
+//! Domain-neutral comb runtime contracts and lifecycle orchestration.
 //!
-//! The existing bar pipeline remains the production runner during migration.
-//! This module defines the shared source/target/evaluator boundary that bar and
-//! portfolio-style searches can move onto without making strategy semantics
-//! part of the runtime scheduler.
+//! The shared runner owns cold-path source preparation, target preparation,
+//! evaluator invocation, progress events, run identity, and runtime summaries.
+//! Domain evaluators still own hot-path semantics, so mature inner loops can
+//! stay optimized without leaking strategy logic into the shared runtime.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
