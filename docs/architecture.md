@@ -95,7 +95,9 @@ auditable while still allowing CPU, GPU, and writer work to overlap:
    final closeout waits for the worker and propagates upload failures.
 8. `report_stage` hydrates formula/full reports after search work has finished
    or after an existing cumulative surface is opened.
-9. `telemetry` writes `run_summary.json` and final human-readable timing logs.
+9. `progress_event_stage` writes the domain-neutral `comb.progress.v1` JSONL
+   event stream under `logs/run.jsonl`.
+10. `telemetry` writes `run_summary.json` and final human-readable timing logs.
 
 `scheduler` is the orchestration layer that wires those stages together. It
 does not own target semantics, formula scoring, or persistent file formats. That
@@ -116,15 +118,34 @@ are never treated as ordering authorities. Feature-pair filtering and
 `--feature-pairs-limit` therefore follow descriptor order instead of randomized
 hash-map iteration, preserving resume offsets and capped-run reproducibility.
 
-`run_summary.json` is the run-level scheduler evidence. Schema version 11 records
-the resume window, GPU count-first queue activity including average in-flight
-depth and CPU survivor-evaluation time while a prefetched GPU batch is in flight,
-writer backlog and
-first-persist latency, weighted batch pruning/evaluation/storage ratios,
-auto-batch effective sizes, worker counts, process CPU utilization, and peak
-RSS. Treat this file as the first artifact to inspect when deciding whether a
-run is resuming correctly, GPU-bound, CPU-bound, writer-bound, or simply
-dominated by fixed startup cost.
+`runtime/summary.json` is the shared run-level scheduler evidence. Schema
+`comb.runtime_summary.v1` records the run identity, source identity, target
+identity, search surface, resume window, depth frontier, batch telemetry, phase
+timings, throughput, pruning telemetry, GPU telemetry, CPU evaluation telemetry,
+writer telemetry, resource telemetry, report-output telemetry, and
+validation/report filter counts. During the transition, bars also writes legacy
+`run_summary.json` schema version 11 and embeds that legacy summary under
+`runtime/summary.json.domain_summary`. Treat `runtime/summary.json` as the first
+artifact to inspect when deciding whether a run is resuming correctly,
+GPU-bound, CPU-bound, writer-bound, or simply dominated by fixed startup cost.
+
+`logs/run.jsonl` is the run-progress evidence. It is append-only and
+line-delimited so a monitor can tail it while the run is active. The public bar
+pipeline emits `evaluation_started`, `batch_started`, sampled `heartbeat`,
+`batch_completed`, `gpu_count_first_disabled_after_error`,
+`summary_written`, `evaluation_completed`, and fail-closed `run_failed` events.
+The same `comb.progress.v1` envelope and shared heartbeat reporter are available
+to private source/target adapters that need operator-visible progress during
+long pre-commit work. The text log remains optimized for humans; the JSONL log is
+optimized for resume/debug tooling, dashboards, and audit diffing.
+
+`barsmith_core::comb::run_comb_pipeline` is the cold-path source/target/evaluator
+runner boundary for the unified source/target architecture. It validates shared
+comb knobs, sequences source preparation, target preparation, and evaluator
+execution, and can emit the same progress event envelope. Production bars now
+enter through this boundary while keeping the existing mature bar scheduler as
+the evaluator. Private portfolio runners use the same boundary with
+domain-specific source, target, and evaluator adapters.
 
 `eval-formulas` reads an existing prepared dataset and ranked formulas, then
 uses the same sizing, stacking, FRS, overfit, stress, and plot semantics as the

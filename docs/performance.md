@@ -203,11 +203,33 @@ average together with `max_pending_batches`; a high max with a low average is
 usually a transient storage blip, while a high average means the writer is
 consistently behind the evaluator.
 
-Schema version 11 of `run_summary.json` also includes `resume_window`, with
-`start_offset`, `end_offset`, `processed_this_run`, and
-`explicit_resume_offset`. Use it before inspecting DuckDB when you need to know
-whether a resumed run started from committed metadata, how far the current run
-advanced, and whether an explicit CLI resume offset overrode metadata.
+`runtime/summary.json` uses the shared `comb.runtime_summary.v1` envelope and
+includes `resume_window`, with `start_offset`, `end_offset`,
+`processed_this_run`, and `explicit_resume_offset`. Use it before inspecting
+DuckDB when you need to know whether a resumed run started from committed
+metadata, how far the current run advanced, and whether an explicit CLI resume
+offset overrode metadata. Legacy bar-specific `run_summary.json` schema version
+11 is still written during the transition and is embedded under
+`runtime/summary.json.domain_summary`.
+
+The scheduler also writes `logs/run.jsonl` using schema `comb.progress.v1`.
+This is the low-overhead progress stream for live monitoring and audit replay.
+It records start, batch-start, long-batch heartbeat, batch-completion,
+GPU-auto-fallback, `summary_written`, completion, and `run_failed` events with
+UTC timestamps, elapsed milliseconds, human-readable elapsed text,
+source/target/dataset/run identity, committed/planned offsets, current depth
+when known, batch counters, and phase timings. Heartbeats are sampled by
+interval, not per-formula, so the
+logging contract remains auditable without becoming a hot path. Use
+`comb progress` to read the latest event without opening DuckDB or mutating the
+run directory.
+
+The generic `barsmith_core::comb::run_comb_pipeline` boundary is intentionally
+cold-path orchestration. It validates shared knobs and sequences source
+preparation, target preparation, and evaluator execution, but it does not own
+domain-specific survivor scoring loops. Performance-sensitive work remains in
+the existing bar and portfolio evaluators until a benchmark-backed migration
+proves a shared implementation is equal or faster.
 
 Schema version 11 of `run_summary.json` includes `batch_telemetry`, which is
 the first place to look when deciding whether a run is dominated by search-space

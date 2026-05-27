@@ -128,9 +128,13 @@ evaluation or storage.
 runs/artifacts/comb/<target>/<direction>/<dataset-id>/<run-id>/
   barsmith_prepared.csv
   barsmith.log
+  logs/run.log
+  logs/run.jsonl
   command.json
   command.txt
   run_manifest.json
+  runtime/summary.json
+  run_summary.json
   checksums.sha256
   reports/summary.md
   results_parquet/
@@ -146,6 +150,40 @@ runs/registry/comb/<target>/<direction>/<dataset-id>/<run-id>.json
 Full artifacts and logs are ignored by Git because they can contain private
 market data, private formulas, and large generated files. Public source may keep
 only synthetic examples under `runs/registry/examples/`.
+
+`runtime/summary.json` uses the shared `comb.runtime_summary.v1` envelope used
+by all comb domains. During the transition, bars also writes legacy
+`run_summary.json`; the legacy content is embedded under
+`runtime/summary.json.domain_summary` so audit tooling can read one top-level
+summary path without losing the mature bar-specific telemetry.
+
+`barsmith.log` is the legacy human-readable tracing log. `logs/run.log` receives
+the same human-readable tracing stream under the shared progress-log location.
+`logs/run.jsonl` is the machine-readable progress stream using schema
+`comb.progress.v1`; every event has a UTC timestamp, elapsed time in
+milliseconds, operator-friendly elapsed text, source/target/dataset/run
+identity, offsets, and phase-specific counters. The shared core progress layer
+also owns throttled heartbeat events for long in-flight bar batches and
+source/target adapters that need operator-visible progress before a batch
+commit. Summary persistence appends `summary_written`, and failed runs append a
+`run_failed` event with the failed phase and error summary. Use the read-only
+progress command to inspect the latest durable event without mutating run
+artifacts:
+
+```bash
+cargo run --release -p barsmith-example -- comb progress \
+  --runs-root runs/artifacts \
+  --target atr_tp_atr_stop \
+  --direction long \
+  --dataset-id tiny_sample \
+  --run-id quickstart_real
+```
+
+The shared public core also exposes `barsmith_core::comb::run_comb_pipeline`
+for source/target/evaluator orchestration. It is a cold-path boundary for
+extension runners: source preparation, target preparation, evaluator execution,
+and shared progress events are sequenced in one place while hot scoring loops
+stay inside the domain evaluator.
 
 ## Example Target
 

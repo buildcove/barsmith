@@ -5,8 +5,11 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
+use serde_json::{Value, json};
 use tracing::info;
 
+use crate::comb::{CombRunIdentity, CombRuntimeSummary, infer_dataset_and_run_id_from_run_dir};
+use crate::config::Config;
 use crate::device::GpuBatchMetrics;
 
 use super::gpu_stage::GpuCountFirstEngineInfo;
@@ -632,6 +635,7 @@ pub(super) fn format_rate_per_sec(rate: Option<f64>) -> String {
 
 pub(super) struct RunSummaryTelemetryInput<'a> {
     pub(super) output_dir: &'a Path,
+    pub(super) config: &'a Config,
     pub(super) verbose: bool,
     pub(super) start_time: Instant,
     pub(super) start_resource_snapshot: Option<ResourceSnapshot>,
@@ -659,6 +663,7 @@ pub(super) struct RunSummaryTelemetryInput<'a> {
 pub(super) fn write_run_summary(input: RunSummaryTelemetryInput<'_>) -> Result<()> {
     let RunSummaryTelemetryInput {
         output_dir,
+        config,
         verbose,
         start_time,
         start_resource_snapshot,
@@ -949,8 +954,108 @@ pub(super) fn write_run_summary(input: RunSummaryTelemetryInput<'_>) -> Result<(
         path = %run_summary_path.display(),
         "Run summary artifact written"
     );
+    let runtime_summary = build_comb_runtime_summary(config, output_dir, &run_summary)?;
+    let runtime_summary_path = output_dir.join("runtime/summary.json");
+    crate::artifact_io::write_json_pretty(&runtime_summary_path, &runtime_summary)
+        .with_context(|| format!("failed to write {}", runtime_summary_path.display()))?;
+    info!(
+        path = %runtime_summary_path.display(),
+        "Shared comb runtime summary artifact written"
+    );
 
     Ok(())
+}
+
+fn build_comb_runtime_summary(
+    config: &Config,
+    output_dir: &Path,
+    run_summary: &PipelineRunSummary,
+) -> Result<CombRuntimeSummary> {
+    let (dataset_id, run_id) = infer_dataset_and_run_id_from_run_dir(output_dir);
+    let mut run_identity = CombRunIdentity::new("bars", config.target.clone(), dataset_id, run_id);
+    if let Some(catalog_hash) = config.catalog_hash.as_ref() {
+        run_identity = run_identity.with_catalog_hash(catalog_hash.clone());
+    }
+
+    let mut summary = CombRuntimeSummary::new(run_identity);
+    let source_csv = config
+        .source_csv
+        .as_ref()
+        .unwrap_or(&config.input_csv)
+        .display()
+        .to_string();
+    summary.source_identity = json!({
+        "source_id": "bars",
+        "csv": source_csv,
+        "manifest_hash": Value::Null,
+    });
+    summary.target_identity = json!({
+        "target_id": config.target,
+        "direction": config.direction,
+        "catalog_hash": config.catalog_hash,
+    });
+    summary.search_surface = json!({
+        "max_depth": config.max_depth,
+        "min_samples": config.min_sample_size,
+        "min_samples_report": config.min_sample_size_report,
+        "batch_size": config.batch_size,
+        "workers": config.n_workers.max(1),
+        "report": config.report_metrics,
+        "top_k": config.report_top,
+        "max_drawdown": config.max_drawdown,
+        "max_drawdown_report": config.max_drawdown_report,
+        "min_calmar_report": config.min_calmar_report,
+        "eval_device": config.eval_device,
+        "subset_pruning": config.enable_subset_pruning,
+        "feature_pairs": config.enable_feature_pairs,
+        "feature_pairs_limit": config.feature_pairs_limit,
+        "position_sizing": config.position_sizing,
+        "asset": config.asset,
+    });
+    summary.resume_window = serde_json::to_value(&run_summary.resume_window)
+        .context("failed to serialize pipeline resume summary")?;
+    summary.depth_frontier = json!({
+        "committed_offset": run_summary.resume_window.end_offset,
+        "explicit_resume_offset": run_summary.resume_window.explicit_resume_offset,
+    });
+    summary.batch_telemetry = serde_json::to_value(&run_summary.batch_telemetry)
+        .context("failed to serialize pipeline batch summary")?;
+    summary.phase_timings = serde_json::to_value(&run_summary.phase_timing_seconds)
+        .context("failed to serialize pipeline phase summary")?;
+    summary.throughput = serde_json::to_value(&run_summary.throughput_per_second)
+        .context("failed to serialize pipeline throughput summary")?;
+    summary.support_pruning = json!({
+        "policy_skipped": run_summary.totals.policy_skipped,
+        "drawdown_stopped": run_summary.totals.drawdown_stopped,
+    });
+    summary.subset_pruning = json!({
+        "enabled": config.enable_subset_pruning,
+    });
+    summary.structural_pruning = json!({
+        "strict_min_pruning": config.strict_min_pruning,
+    });
+    summary.gpu_telemetry = serde_json::to_value(&run_summary.gpu_count_first)
+        .context("failed to serialize pipeline GPU summary")?;
+    summary.cpu_evaluation_telemetry = json!({
+        "evaluated": run_summary.totals.evaluated,
+        "evaluation_seconds": run_summary.phase_timing_seconds.evaluation,
+    });
+    summary.writer_telemetry = serde_json::to_value(&run_summary.writer)
+        .context("failed to serialize pipeline writer summary")?;
+    summary.resource_telemetry = serde_json::to_value(&run_summary.resources)
+        .context("failed to serialize pipeline resource summary")?;
+    summary.report_output_telemetry = json!({
+        "report": config.report_metrics,
+        "top_k": config.report_top,
+    });
+    summary.validation_report_filter_counts = json!({
+        "stored": run_summary.totals.stored,
+        "evaluated": run_summary.totals.evaluated,
+    });
+    summary.domain_summary = Some(
+        serde_json::to_value(run_summary).context("failed to serialize pipeline run summary")?,
+    );
+    Ok(summary)
 }
 
 fn rate_per_sec(count: u64, elapsed_secs: f32) -> Option<f64> {

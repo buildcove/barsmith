@@ -18,6 +18,7 @@ pub mod batch_tuning;
 pub mod benchmark;
 mod bitset;
 pub mod catalog;
+pub mod comb;
 pub mod combinator;
 pub mod config;
 pub mod data;

@@ -1,5 +1,5 @@
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow};
 use rayon::ThreadPoolBuilder;
@@ -23,6 +23,10 @@ use super::cpu_eval_stage::{
     process_prepared_batch,
 };
 use super::gpu_stage::{GpuCountFirstApplyContext, GpuCountFirstWorker, GpuUnderMinProofs};
+use super::progress_event_stage::{
+    BatchHeartbeatState, BatchHeartbeatThread, BatchStartedEvent, CombProgressEventWriter,
+    EvaluationCompletedEvent,
+};
 use super::progress_log_stage::{BatchProgressLogInput, log_processed_batch};
 use super::subset_cache_stage::SubsetCacheStage;
 use super::telemetry::{
@@ -94,12 +98,19 @@ where
         .context("Failed to build worker pool")?;
     let mut tracker = ProgressTracker::new(config);
     let mut planned_progress = PlannedProgressCursor::from_committed(&tracker);
+    let progress_events = CombProgressEventWriter::from_config(config, start_time);
+    progress_events.write_evaluation_started(config, total_to_process)?;
+    let batch_heartbeat =
+        BatchHeartbeatThread::start(progress_events.clone(), Duration::from_secs(30))?;
     let mut batcher =
         IndexCombinationBatcher::new(feature_pools, config.max_depth, config.resume_offset);
 
     let mut batches_processed = 0usize;
     let mut total_enumerated: u64 = 0;
+    let mut total_pruned: u64 = 0;
     let mut total_evaluated: u64 = 0;
+    let mut total_stored: u64 = 0;
+    let mut total_gpu_under_min: u64 = 0;
     let mut total_enum_secs: f32 = 0.0;
     let mut total_filter_secs: f32 = 0.0;
     let mut total_eval_secs: f32 = 0.0;
@@ -213,6 +224,11 @@ where
                 }
                 Err(error) if config.eval_device == EvalDevice::Auto => {
                     gpu_count_first_telemetry.record_response_finished();
+                    progress_events.write_gpu_count_first_disabled(
+                        tracker.processed() as u64,
+                        planned_progress.planned() as u64,
+                        &error.to_string(),
+                    )?;
                     warn!(
                         ?error,
                         "GPU count-first batch failed; auto mode will continue on CPU"
@@ -271,6 +287,29 @@ where
             subset_cache_stage.processing_parts();
         let cpu_eval_started_with_gpu_prefetch =
             gpu_count_worker.is_some() && gpu_worker_in_flight && !stop_gpu_worker_after_batch;
+        let batch_started_number = batches_processed + 1;
+        let batch_started_depth = batch.first().map(|combo| combo.len()).unwrap_or(0);
+        progress_events.write_batch_started(BatchStartedEvent {
+            batch_number: batch_started_number,
+            committed_offset: tracker.processed() as u64,
+            planned_offset: planned_progress.planned() as u64,
+            current_depth: batch_started_depth,
+            batch_size: batch.len(),
+            enumerated_this_run: tracker.processed_since_start() as u64,
+            batch_pruned,
+            batch_policy_skipped,
+        })?;
+        batch_heartbeat.start_batch(BatchHeartbeatState {
+            batch_number: batch_started_number,
+            committed_offset: tracker.processed() as u64,
+            planned_offset: planned_progress.planned() as u64,
+            current_depth: batch_started_depth,
+            batch_size: batch.len(),
+            enumerated_this_run: tracker.processed_since_start() as u64,
+            batch_pruned,
+            batch_policy_skipped,
+            started_at: Instant::now(),
+        });
         let processed_batch = process_prepared_batch(
             PreparedBatchEvaluationInput {
                 metadata: prepared_batch,
@@ -301,6 +340,7 @@ where
                 planned_progress: &planned_progress,
             },
         )?;
+        batch_heartbeat.clear_batch();
         debug_assert_eq!(
             processed_batch.metadata.start_offset,
             prepared_batch.start_offset
@@ -326,7 +366,10 @@ where
         let continue_running = processed_batch.continue_running;
         let batch_len = processed_batch.batch_len;
         let current_depth = processed_batch.current_depth;
+        total_pruned += batch_pruned as u64;
         total_evaluated += batch_evaluated;
+        total_stored += batch_stored;
+        total_gpu_under_min += batch_gpu_under_min.unwrap_or(0);
         total_drawdown_stopped += batch_drawdown_stopped;
 
         total_enum_secs += enum_secs;
@@ -370,36 +413,39 @@ where
 
         batches_processed += 1;
 
+        let writer_snapshot = writer_telemetry.snapshot();
+        let progress_input = BatchProgressLogInput {
+            elapsed_secs: start_time.elapsed().as_secs_f32(),
+            enumerated: tracker.processed_since_start() as u64,
+            resume_offset: tracker.processed() as u64,
+            total_to_process,
+            eval_profile_mode: config.eval_profile,
+            eval_profile_sample_rate: config.eval_profile_sample_rate.max(1),
+            eval_profile_totals,
+            enum_secs,
+            filter_secs,
+            gpu_count_secs,
+            eval_secs,
+            ingest_secs,
+            subset_save_secs,
+            subset_secs,
+            struct_secs,
+            batch_pruned,
+            batch_policy_skipped,
+            batch_drawdown_stopped,
+            batch_evaluated,
+            batch_stored,
+            batch_gpu_under_min,
+            writer_pending_batches: writer_snapshot.pending_batches_at_finish,
+            writer_max_pending_batches: writer_snapshot.max_pending_batches,
+            batch_len,
+            batches_processed,
+            current_depth,
+        };
+        progress_events
+            .write_batch_completed(&progress_input, planned_progress.planned() as u64)?;
         if verbose {
-            let writer_snapshot = writer_telemetry.snapshot();
-            log_processed_batch(BatchProgressLogInput {
-                elapsed_secs: start_time.elapsed().as_secs_f32(),
-                enumerated: tracker.processed_since_start() as u64,
-                resume_offset: tracker.processed() as u64,
-                total_to_process,
-                eval_profile_mode: config.eval_profile,
-                eval_profile_sample_rate: config.eval_profile_sample_rate.max(1),
-                eval_profile_totals,
-                enum_secs,
-                filter_secs,
-                gpu_count_secs,
-                eval_secs,
-                ingest_secs,
-                subset_save_secs,
-                subset_secs,
-                struct_secs,
-                batch_pruned,
-                batch_policy_skipped,
-                batch_drawdown_stopped,
-                batch_evaluated,
-                batch_stored,
-                batch_gpu_under_min,
-                writer_pending_batches: writer_snapshot.pending_batches_at_finish,
-                writer_max_pending_batches: writer_snapshot.max_pending_batches,
-                batch_len,
-                batches_processed,
-                current_depth,
-            });
+            log_processed_batch(progress_input);
         }
         spare_storage = Some(current_batch.into_storage());
         if !continue_running {
@@ -423,6 +469,7 @@ where
 
     write_run_summary(RunSummaryTelemetryInput {
         output_dir: &config.output_dir,
+        config,
         verbose,
         start_time,
         start_resource_snapshot,
@@ -445,6 +492,22 @@ where
         batch_telemetry: &batch_telemetry,
         gpu_count_first_telemetry: &gpu_count_first_telemetry,
         writer_snapshot: writer_telemetry.snapshot(),
+    })?;
+    progress_events.write_summary_written(
+        tracker.processed() as u64,
+        planned_progress.planned() as u64,
+    )?;
+    progress_events.write_evaluation_completed(EvaluationCompletedEvent {
+        committed_offset: tracker.processed() as u64,
+        planned_offset: planned_progress.planned() as u64,
+        batches_processed,
+        total_enumerated,
+        total_pruned,
+        total_evaluated,
+        total_stored,
+        total_gpu_under_min,
+        total_policy_skipped,
+        total_drawdown_stopped,
     })?;
 
     Ok(EvaluationSchedulerOutput {

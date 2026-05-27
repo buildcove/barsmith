@@ -5,6 +5,7 @@ mod pipeline;
 #[cfg(feature = "plotting")]
 mod plot;
 mod prepare;
+mod progress_cmd;
 mod protocol_cmd;
 mod results;
 mod select;
@@ -12,11 +13,14 @@ mod standard_output;
 mod stats_detail;
 mod target_semantics;
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Result, anyhow};
+use barsmith_core::Config;
+use barsmith_core::comb::infer_dataset_and_run_id_from_run_dir;
+use barsmith_core::progress::{CombProgressEventWriter, CombProgressIdentity, CombProgressOffsets};
 use barsmith_sdk::{PUBLIC_TARGET_REGISTRY, TargetRegistry};
 pub use catalog::{FeatureCatalog, empty_target_output_catalog};
 use cli::{Cli, Commands};
@@ -47,15 +51,7 @@ fn init_tracing(log_file: Option<PathBuf>) -> Result<()> {
     let stdout_layer = tracing_subscriber::fmt::layer().with_writer(std::io::stdout);
 
     if let Some(path) = log_file {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| anyhow!("failed to create log directory {parent:?}: {err}"))?;
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|err| anyhow!("failed to open log file {path:?}: {err}"))?;
+        let file = open_append_log(&path)?;
         let (non_blocking_writer, guard) = non_blocking(file);
         // Keep the non-blocking writer alive for the process lifetime.
         let _guard = Box::leak(Box::new(guard));
@@ -72,6 +68,64 @@ fn init_tracing(log_file: Option<PathBuf>) -> Result<()> {
             .with(stdout_layer)
             .try_init()
             .map_err(|err| anyhow!("failed to initialize tracing: {err}"))
+    }
+}
+
+fn init_comb_tracing(primary_log_file: PathBuf, progress_log_file: PathBuf) -> Result<()> {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let stdout_layer = tracing_subscriber::fmt::layer().with_writer(std::io::stdout);
+
+    let primary_file = open_append_log(&primary_log_file)?;
+    let (primary_writer, primary_guard) = non_blocking(primary_file);
+    let _primary_guard = Box::leak(Box::new(primary_guard));
+    let primary_layer = tracing_subscriber::fmt::layer().with_writer(primary_writer);
+
+    let progress_file = open_append_log(&progress_log_file)?;
+    let (progress_writer, progress_guard) = non_blocking(progress_file);
+    let _progress_guard = Box::leak(Box::new(progress_guard));
+    let progress_layer = tracing_subscriber::fmt::layer().with_writer(progress_writer);
+
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(stdout_layer)
+        .with(primary_layer)
+        .with(progress_layer)
+        .try_init()
+        .map_err(|err| anyhow!("failed to initialize tracing: {err}"))
+}
+
+fn open_append_log(path: &PathBuf) -> Result<File> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|err| anyhow!("failed to create log directory {parent:?}: {err}"))?;
+    }
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|err| anyhow!("failed to open log file {path:?}: {err}"))
+}
+
+fn write_comb_run_failed_event(config: &Config, error: &anyhow::Error) {
+    let (dataset_id, run_id) = infer_dataset_and_run_id_from_run_dir(&config.output_dir);
+    let mut identity = CombProgressIdentity::new("bars", config.target.clone(), dataset_id, run_id);
+    if let Some(catalog_hash) = config.catalog_hash.clone() {
+        identity = identity.with_catalog_hash(catalog_hash);
+    }
+    let writer = CombProgressEventWriter::new(
+        config.output_dir.join("logs").join("run.jsonl"),
+        identity,
+        std::time::Instant::now(),
+    );
+    if let Err(write_error) = writer.write_run_failed(
+        "pipeline",
+        error.to_string(),
+        CombProgressOffsets::new(Some(config.resume_offset), Some(config.resume_offset), None),
+    ) {
+        tracing::warn!(
+            ?write_error,
+            "failed to persist comb run_failed progress event"
+        );
     }
 }
 
@@ -230,15 +284,21 @@ pub fn run_with_registry(registry: TargetRegistry) -> Result<()> {
         return Ok(());
     }
 
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if progress_cmd::is_comb_progress_invocation(&argv) {
+        init_tracing(None)?;
+        return progress_cmd::run_from_args(&argv);
+    }
+
     let cli = Cli::parse();
 
     match cli.command {
         Commands::Comb(args) => {
-            let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
             let output_plan = standard_output::resolve_comb_output(&args, &argv)?;
-            let log_file = Some(output_plan.output_dir.join("barsmith.log"));
-            init_tracing(log_file.clone())?;
-            log_invocation(log_file.as_ref());
+            let log_file = output_plan.output_dir.join("barsmith.log");
+            let progress_log_file = output_plan.output_dir.join("logs").join("run.log");
+            init_comb_tracing(log_file.clone(), progress_log_file)?;
+            log_invocation(Some(&log_file));
             standard_output::write_start_files(&output_plan)?;
 
             let ack_source_change = args.ack_source_change;
@@ -254,15 +314,23 @@ pub fn run_with_registry(registry: TargetRegistry) -> Result<()> {
                 registry,
             );
 
-            if run_result.is_ok() {
-                standard_output::write_closeout_files_with_registry(
-                    &output_plan,
-                    &config,
-                    registry,
-                )?;
+            match run_result {
+                Ok(()) => {
+                    if let Err(error) = standard_output::write_closeout_files_with_registry(
+                        &output_plan,
+                        &config,
+                        registry,
+                    ) {
+                        write_comb_run_failed_event(&config, &error);
+                        return Err(error);
+                    }
+                    Ok(())
+                }
+                Err(error) => {
+                    write_comb_run_failed_event(&config, &error);
+                    Err(error)
+                }
             }
-
-            run_result
         }
         Commands::EvalFormulas(mut args) => {
             let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();

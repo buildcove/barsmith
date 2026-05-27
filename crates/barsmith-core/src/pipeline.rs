@@ -3,10 +3,16 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
+use serde_json::json;
 use tracing::info;
 
+use crate::comb::{
+    CombCatalogIdentity, CombEvaluator, CombPipelineOptions, CombReportMode, CombRuntimeKnobs,
+    CombSourceAdapter, CombTargetAdapter, PreparedCombSource, PreparedCombTarget,
+    run_comb_pipeline,
+};
 use crate::combinator::{FeaturePools, total_combinations};
-use crate::config::Config;
+use crate::config::{Config, ReportMetricsMode};
 use crate::feature::{ComparisonSpec, FeatureDescriptor};
 use crate::mask::MaskCache;
 use crate::stats::{self, EvaluationContext};
@@ -18,6 +24,7 @@ mod cpu_eval_stage;
 mod data_stage;
 mod feature_stage;
 mod gpu_stage;
+mod progress_event_stage;
 mod progress_log_stage;
 mod report_stage;
 mod reporting;
@@ -94,6 +101,27 @@ impl PermutationPipeline {
     }
 
     pub fn run(&mut self) -> Result<()> {
+        self.run_via_comb_pipeline()
+    }
+
+    fn run_via_comb_pipeline(&mut self) -> Result<()> {
+        let source_adapter = BarsPipelineSourceAdapter::from_config(&self.config);
+        let target_adapter = BarsPipelineTargetAdapter::from_pipeline(self);
+        let knobs = bars_comb_runtime_knobs(&self.config);
+        let evaluator = BarsPipelineEvaluator {
+            pipeline: std::cell::RefCell::new(self),
+        };
+        run_comb_pipeline(
+            &source_adapter,
+            &target_adapter,
+            &evaluator,
+            &knobs,
+            CombPipelineOptions::default(),
+        )
+        .map(|_| ())
+    }
+
+    fn run_direct(&mut self) -> Result<()> {
         let verbose = !self.config.quiet;
 
         if self.config.s3_upload_each_batch && self.config.s3_output.is_none() {
@@ -293,6 +321,129 @@ impl PermutationPipeline {
         );
 
         Ok(())
+    }
+}
+
+struct BarsPipelineSourceAdapter {
+    source_csv: String,
+    output_dir: String,
+}
+
+impl BarsPipelineSourceAdapter {
+    fn from_config(config: &Config) -> Self {
+        Self {
+            source_csv: config
+                .source_csv
+                .as_ref()
+                .unwrap_or(&config.input_csv)
+                .display()
+                .to_string(),
+            output_dir: config.output_dir.display().to_string(),
+        }
+    }
+}
+
+impl CombSourceAdapter for BarsPipelineSourceAdapter {
+    type Prepared = PreparedCombSource;
+
+    fn source_id(&self) -> &str {
+        "bars"
+    }
+
+    fn prepare_source(&self) -> Result<Self::Prepared> {
+        Ok(PreparedCombSource {
+            source_id: "bars".to_string(),
+            manifest_hash: "deferred_to_bars_pipeline".to_string(),
+            row_count: 0,
+            metadata: [
+                ("csv".to_string(), json!(self.source_csv)),
+                ("output_dir".to_string(), json!(self.output_dir)),
+            ]
+            .into_iter()
+            .collect(),
+        })
+    }
+}
+
+struct BarsPipelineTargetAdapter {
+    target_id: String,
+    catalog_hash: String,
+    predicate_count: usize,
+}
+
+impl BarsPipelineTargetAdapter {
+    fn from_pipeline(pipeline: &PermutationPipeline) -> Self {
+        Self {
+            target_id: pipeline.config.target.clone(),
+            catalog_hash: pipeline
+                .config
+                .catalog_hash
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
+            predicate_count: pipeline.feature_pools.descriptors().len(),
+        }
+    }
+}
+
+impl CombTargetAdapter<PreparedCombSource> for BarsPipelineTargetAdapter {
+    type Prepared = PreparedCombTarget;
+
+    fn target_id(&self) -> &str {
+        &self.target_id
+    }
+
+    fn prepare_target(&self, _source: &PreparedCombSource) -> Result<Self::Prepared> {
+        Ok(PreparedCombTarget {
+            target_id: self.target_id.clone(),
+            catalog_identity: CombCatalogIdentity {
+                predicate_catalog_hash: self.catalog_hash.clone(),
+                rank_key_catalog_hash: None,
+                feature_pair_policy_hash: None,
+                subset_pruning_policy_hash: None,
+            },
+            predicate_count: self.predicate_count,
+            rank_key_count: 0,
+            metadata: [("workflow".to_string(), json!("bars"))]
+                .into_iter()
+                .collect(),
+        })
+    }
+}
+
+struct BarsPipelineEvaluator<'a> {
+    pipeline: std::cell::RefCell<&'a mut PermutationPipeline>,
+}
+
+impl CombEvaluator<PreparedCombSource, PreparedCombTarget> for BarsPipelineEvaluator<'_> {
+    type Output = ();
+
+    fn evaluate(
+        &self,
+        _source: &PreparedCombSource,
+        _target: &PreparedCombTarget,
+        _knobs: &CombRuntimeKnobs,
+    ) -> Result<Self::Output> {
+        self.pipeline.borrow_mut().run_direct()
+    }
+}
+
+fn bars_comb_runtime_knobs(config: &Config) -> CombRuntimeKnobs {
+    CombRuntimeKnobs {
+        max_depth: config.max_depth,
+        min_samples: config.min_sample_size,
+        batch_size: config.batch_size,
+        workers: Some(config.n_workers.max(1)),
+        report: match config.report_metrics {
+            ReportMetricsMode::Full => CombReportMode::Full,
+            ReportMetricsMode::FormulasOnly | ReportMetricsMode::Off => CombReportMode::Formula,
+        },
+        top_k: config.report_top.max(1),
+        max_drawdown: Some(config.max_drawdown),
+        max_drawdown_report: config.max_drawdown_report,
+        min_calmar_report: config.min_calmar_report,
+        eval_device: config.eval_device,
+        subset_pruning: config.enable_subset_pruning,
+        feature_pairs: config.enable_feature_pairs,
     }
 }
 

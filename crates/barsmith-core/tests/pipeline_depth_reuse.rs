@@ -399,6 +399,22 @@ timestamp,is_green,f1,f2,f3
         run_summary["batch_telemetry"]["processed_batches"],
         serde_json::json!(2)
     );
+    let runtime_summary: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+        output_dir.join("runtime/summary.json"),
+    )?)?;
+    assert_eq!(
+        runtime_summary["schema_version"],
+        serde_json::json!("comb.runtime_summary.v1")
+    );
+    assert_eq!(runtime_summary["run_identity"]["source_id"], "bars");
+    assert_eq!(
+        runtime_summary["resume_window"]["processed_this_run"],
+        serde_json::json!(4)
+    );
+    assert_eq!(
+        runtime_summary["domain_summary"]["schema_version"],
+        serde_json::json!(11)
+    );
 
     let cumulative_summary = summarize_result_store(&output_dir)?;
     assert_eq!(cumulative_summary.processed_combinations, Some(6));
