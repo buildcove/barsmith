@@ -218,11 +218,18 @@ It records start, batch-start, long-batch heartbeat, batch-completion,
 GPU-auto-fallback, `summary_written`, completion, and `run_failed` events with
 UTC timestamps, elapsed milliseconds, human-readable elapsed text,
 source/target/dataset/run identity, committed/planned offsets, current depth
-when known, batch counters, and phase timings. Heartbeats are sampled by
-interval, not per-formula, so the
-logging contract remains auditable without becoming a hot path. Use
-`comb progress` to read the latest event without opening DuckDB or mutating the
-run directory.
+when known, batch counters, and phase timings. Shared heartbeat snapshots may
+also carry adapter-specific structured counters. Those counters are appended to
+the human `logs/run.log` heartbeat line and preserved as raw JSONL fields, so
+operators can see pruning or survivor-evaluation progress without scraping a
+separate artifact. Evaluation heartbeats also report
+`time_remaining_until_evaluation_finish=<duration|unknown>` and
+`evaluation_eta_confidence=<warming_up|low|medium|high|complete>` in human logs,
+with `evaluation_elapsed_ms`, `evaluation_remaining_ms`, and
+`evaluation_eta_timestamp` preserved in JSONL. Heartbeats are sampled by
+interval, not per-formula, so the logging contract remains auditable without
+becoming a hot path. Use `comb progress` to read the latest event without
+opening DuckDB or mutating the run directory.
 
 The generic `barsmith_core::comb::run_comb_pipeline` boundary is intentionally
 cold-path orchestration. It validates shared knobs and sequences source

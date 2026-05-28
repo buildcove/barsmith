@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::config::Config;
 
 pub const COMB_PROGRESS_SCHEMA_VERSION: &str = "comb.progress.v1";
+const MAX_ETA_TIMESTAMP_REMAINING_MS: u128 = 100 * 366 * 24 * 60 * 60 * 1_000;
 
 #[derive(Debug)]
 pub struct ProgressTracker {
@@ -399,6 +400,22 @@ impl CombHeartbeatSnapshot {
     fn is_complete(&self) -> bool {
         self.current_offset as u128 >= self.total_combinations
     }
+
+    fn estimated_remaining_ms(&self, elapsed_ms: u128) -> Option<u128> {
+        if self.is_complete() {
+            return Some(0);
+        }
+        if elapsed_ms == 0 || self.enumerated_this_run == 0 {
+            return None;
+        }
+        let remaining_combinations = self
+            .total_combinations
+            .saturating_sub(self.current_offset as u128);
+        let estimated = remaining_combinations
+            .saturating_mul(elapsed_ms)
+            .checked_div(self.enumerated_this_run as u128)?;
+        Some(estimated)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -507,8 +524,20 @@ impl CombProgressReporter {
 
     fn emit(&mut self, snapshot: &CombHeartbeatSnapshot, elapsed_ms: u128) -> Result<()> {
         let elapsed = format_human_duration_ms(elapsed_ms);
+        let remaining_ms = snapshot.estimated_remaining_ms(elapsed_ms);
+        let time_remaining = remaining_ms
+            .map(format_human_remaining_duration_ms)
+            .unwrap_or_else(|| "unknown".to_string());
+        let eta_timestamp = remaining_ms.map(eta_timestamp_rfc3339);
+        let eta_confidence =
+            eta_confidence(snapshot, remaining_ms, self.messages, elapsed_ms).to_string();
+        let current_depth = snapshot
+            .current_depth
+            .map(|depth| depth.to_string())
+            .unwrap_or_else(|| "n/a".to_string());
+        let extra_fields = format_human_log_fields(&snapshot.fields);
         let message = format!(
-            "shared comb progress phase=heartbeat source={} target={} dataset={} run={} batch={} offset={} enumerated_this_run={} total={} pct={:.4} rejected={} stored={} elapsed={}\n",
+            "shared comb progress phase=heartbeat source={} target={} dataset={} run={} batch={} offset={} enumerated_this_run={} total={} pct={:.4} rejected={} stored={} current_depth={} elapsed={} time_remaining_until_evaluation_finish={} evaluation_eta_confidence={}{}\n",
             self.identity.source_id,
             self.identity.target_id,
             self.identity.dataset_id,
@@ -520,7 +549,11 @@ impl CombProgressReporter {
             snapshot.percent_complete(),
             snapshot.rejected,
             snapshot.stored,
-            elapsed
+            current_depth,
+            elapsed,
+            time_remaining,
+            eta_confidence,
+            extra_fields
         );
 
         if let Some(path) = &self.human_log_path {
@@ -532,6 +565,27 @@ impl CombProgressReporter {
         if let Some(writer) = &self.event_writer {
             let mut fields = vec![
                 ("elapsed", Value::from(elapsed)),
+                ("evaluation_elapsed_ms", serde_json::json!(elapsed_ms)),
+                (
+                    "evaluation_remaining_ms",
+                    remaining_ms
+                        .map(|value| serde_json::json!(value))
+                        .unwrap_or(Value::Null),
+                ),
+                (
+                    "evaluation_eta_timestamp",
+                    eta_timestamp
+                        .map(|value| serde_json::json!(value))
+                        .unwrap_or(Value::Null),
+                ),
+                (
+                    "evaluation_eta_confidence",
+                    serde_json::json!(eta_confidence),
+                ),
+                (
+                    "time_remaining_until_evaluation_finish",
+                    serde_json::json!(time_remaining),
+                ),
                 ("batch", serde_json::json!(snapshot.batch_index)),
                 ("batch_size", serde_json::json!(snapshot.batch_size)),
                 (
@@ -573,6 +627,122 @@ impl CombProgressReporter {
 pub fn utc_timestamp_rfc3339() -> String {
     let now: DateTime<Utc> = SystemTime::now().into();
     now.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn format_human_log_fields(fields: &BTreeMap<String, Value>) -> String {
+    if fields.is_empty() {
+        return String::new();
+    }
+
+    let mut output = String::new();
+    for (key, value) in fields {
+        output.push(' ');
+        output.push_str(key);
+        output.push('=');
+        output.push_str(&format_human_log_value(value));
+    }
+    output
+}
+
+fn format_human_log_value(value: &Value) -> String {
+    match value {
+        Value::Bool(value) => value.to_string(),
+        Value::Number(number) => {
+            if let Some(value) = number.as_u64() {
+                format_u128_with_commas(value as u128)
+            } else if let Some(value) = number.as_i64() {
+                if value < 0 {
+                    format!("-{}", format_u128_with_commas(value.unsigned_abs() as u128))
+                } else {
+                    format_u128_with_commas(value as u128)
+                }
+            } else {
+                number.to_string()
+            }
+        }
+        Value::String(value) => quote_human_log_string_if_needed(value),
+        Value::Null => "null".to_string(),
+        Value::Array(_) | Value::Object(_) => serde_json::to_string(value)
+            .unwrap_or_else(|_| "<unserializable-json-value>".to_string()),
+    }
+}
+
+fn quote_human_log_string_if_needed(value: &str) -> String {
+    if value.is_empty()
+        || value
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '"' | '\'' | '=' | '\\'))
+    {
+        serde_json::to_string(value).unwrap_or_else(|_| "\"<unserializable-string>\"".to_string())
+    } else {
+        value.to_string()
+    }
+}
+
+fn format_u128_with_commas(value: u128) -> String {
+    let digits = value.to_string();
+    let mut output = String::with_capacity(digits.len() + digits.len() / 3);
+    let first_group_len = match digits.len() % 3 {
+        0 => 3,
+        len => len,
+    };
+
+    output.push_str(&digits[..first_group_len]);
+    for chunk_start in (first_group_len..digits.len()).step_by(3) {
+        output.push(',');
+        output.push_str(&digits[chunk_start..chunk_start + 3]);
+    }
+    output
+}
+
+fn eta_confidence(
+    snapshot: &CombHeartbeatSnapshot,
+    remaining_ms: Option<u128>,
+    prior_messages: usize,
+    elapsed_ms: u128,
+) -> &'static str {
+    if remaining_ms.is_none() {
+        return "warming_up";
+    }
+    if snapshot.is_complete() {
+        return "complete";
+    }
+    if elapsed_ms < 5_000 || prior_messages == 0 {
+        return "low";
+    }
+    if prior_messages < 3 || snapshot.percent_complete() < 10.0 {
+        return "medium";
+    }
+    "high"
+}
+
+fn eta_timestamp_rfc3339(remaining_ms: u128) -> String {
+    let capped_remaining_ms = remaining_ms.min(MAX_ETA_TIMESTAMP_REMAINING_MS) as i64;
+    (Utc::now() + ChronoDuration::milliseconds(capped_remaining_ms))
+        .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub fn format_human_remaining_duration_ms(milliseconds: u128) -> String {
+    if milliseconds < 1_000 {
+        return format!("{milliseconds}ms");
+    }
+
+    let total_seconds = milliseconds / 1_000;
+    if total_seconds < 60 {
+        return format!("{:.1}s", milliseconds as f64 / 1_000.0);
+    }
+
+    let days = total_seconds / 86_400;
+    let hours = (total_seconds % 86_400) / 3_600;
+    let minutes = (total_seconds % 3_600) / 60;
+    let seconds = total_seconds % 60;
+    if days > 0 {
+        return format!("{days}d {hours:02}h {minutes:02}m {seconds:02}s");
+    }
+    if hours > 0 {
+        return format!("{hours}h {minutes:02}m {seconds:02}s");
+    }
+    format!("{minutes}m {seconds:02}s")
 }
 
 pub fn format_human_duration_ms(milliseconds: u128) -> String {
@@ -704,8 +874,9 @@ mod tests {
         COMB_PROGRESS_SCHEMA_VERSION, CombHeartbeatPolicy, CombHeartbeatSnapshot,
         CombProgressEvent, CombProgressEventWriter, CombProgressIdentity, CombProgressOffsets,
         CombProgressReporter, PlannedProgressCursor, ProgressTracker, append_progress_jsonl,
-        append_timestamped_human_log, format_human_duration_ms, format_progress_event_status,
-        read_last_progress_event, timestamped_log_line,
+        append_timestamped_human_log, eta_timestamp_rfc3339, format_human_duration_ms,
+        format_human_remaining_duration_ms, format_progress_event_status, read_last_progress_event,
+        timestamped_log_line,
     };
 
     fn tracker(processed: usize, limit: Option<usize>) -> ProgressTracker {
@@ -767,6 +938,24 @@ mod tests {
     }
 
     #[test]
+    fn human_remaining_duration_keeps_precise_eta_units() {
+        assert_eq!(format_human_remaining_duration_ms(123), "123ms");
+        assert_eq!(format_human_remaining_duration_ms(12_345), "12.3s");
+        assert_eq!(format_human_remaining_duration_ms(252_000), "4m 12s");
+        assert_eq!(
+            format_human_remaining_duration_ms(190_808_000),
+            "2d 05h 00m 08s"
+        );
+    }
+
+    #[test]
+    fn eta_timestamp_caps_pathological_remaining_time() {
+        let timestamp = eta_timestamp_rfc3339(u128::MAX);
+
+        assert!(timestamp.contains('T'));
+    }
+
+    #[test]
     fn timestamped_log_line_prefixes_one_rfc3339_timestamp() {
         let line = timestamped_log_line("phase=heartbeat elapsed=1.0s\n");
         assert!(line.contains(" phase=heartbeat elapsed=1.0s\n"));
@@ -812,6 +1001,75 @@ mod tests {
         assert_eq!(json["committed_offset"], 10);
         assert_eq!(json["elapsed"], "42ms");
         assert!(json["timestamp"].as_str().unwrap().contains('T'));
+    }
+
+    #[test]
+    fn heartbeat_human_log_includes_structured_snapshot_fields() {
+        let dir = tempdir().unwrap();
+        let identity = CombProgressIdentity::new("sharadar", "target", "dataset", "run");
+        let mut reporter = CombProgressReporter::new(
+            Some(dir.path().join("logs/run.log")),
+            Some(dir.path().join("logs/run.jsonl")),
+            identity,
+            std::time::Instant::now(),
+            true,
+            CombHeartbeatPolicy {
+                min_interval_ms: u128::MAX,
+                large_batch_size: usize::MAX,
+            },
+        );
+
+        let snapshot = CombHeartbeatSnapshot::new(1_000_000, 1, 10_000, 10_000, 3_000, 7, 10_000)
+            .with_field("required_feature_rejected", json!(1_234_567_u64))
+            .with_field("pruning_mode", json!("support subset"));
+
+        reporter.maybe_emit(&snapshot).unwrap();
+
+        let log = fs::read_to_string(dir.path().join("logs/run.log")).unwrap();
+        assert!(log.contains("current_depth=n/a"));
+        assert!(log.contains("time_remaining_until_evaluation_finish="));
+        assert!(log.contains("required_feature_rejected=1,234,567"));
+        assert!(log.contains("pruning_mode=\"support subset\""));
+
+        let event = read_last_progress_event(&dir.path().join("logs/run.jsonl")).unwrap();
+        assert_eq!(event["required_feature_rejected"], 1_234_567);
+        assert_eq!(event["pruning_mode"], "support subset");
+        assert!(event["evaluation_elapsed_ms"].as_u64().is_some());
+        assert!(event["evaluation_eta_confidence"].as_str().is_some());
+        assert!(
+            event["time_remaining_until_evaluation_finish"]
+                .as_str()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn heartbeat_eta_uses_this_run_throughput_for_resume_safe_remaining_time() {
+        let dir = tempdir().unwrap();
+        let identity = CombProgressIdentity::new("sharadar", "target", "dataset", "run");
+        let mut reporter = CombProgressReporter::new(
+            Some(dir.path().join("logs/run.log")),
+            Some(dir.path().join("logs/run.jsonl")),
+            identity,
+            std::time::Instant::now() - std::time::Duration::from_secs(10),
+            true,
+            CombHeartbeatPolicy {
+                min_interval_ms: u128::MAX,
+                large_batch_size: usize::MAX,
+            },
+        );
+
+        let snapshot = CombHeartbeatSnapshot::new(1_000_000, 1, 600_000, 100_000, 3_000, 7, 10_000);
+
+        reporter.maybe_emit(&snapshot).unwrap();
+
+        let event = read_last_progress_event(&dir.path().join("logs/run.jsonl")).unwrap();
+        assert!(event["evaluation_remaining_ms"].as_u64().is_some());
+        assert!(event["evaluation_eta_timestamp"].as_str().is_some());
+        assert_ne!(
+            event["time_remaining_until_evaluation_finish"].as_str(),
+            Some("unknown")
+        );
     }
 
     #[test]
@@ -950,6 +1208,7 @@ mod tests {
         let human = fs::read_to_string(dir.path().join("logs/run.log")).unwrap();
         assert!(human.contains("shared comb progress phase=heartbeat"));
         assert!(human.contains("source=sharadar"));
+        assert!(human.contains("current_depth=2"));
         let event = read_last_progress_event(&dir.path().join("logs/run.jsonl")).unwrap();
         assert_eq!(event["event"], "heartbeat");
         assert_eq!(event["committed_offset"], 10);
