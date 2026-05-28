@@ -165,10 +165,20 @@ milliseconds, operator-friendly elapsed text, source/target/dataset/run
 identity, offsets, and phase-specific counters. The shared core progress layer
 also owns throttled heartbeat events for long in-flight bar batches and
 source/target adapters that need operator-visible progress before a batch
-commit. Summary persistence appends `summary_written`, and failed runs append a
-`run_failed` event with the failed phase and error summary. Use the read-only
+commit. Adapter-specific heartbeat fields are appended to the human heartbeat
+line and also written as raw JSONL fields, which keeps pruning counters visible
+without making human log text the machine contract. Summary persistence appends
+`summary_written`, and failed runs append a `run_failed` event with the failed
+phase and error summary. Use the read-only
 progress command to inspect the latest durable event without mutating run
 artifacts:
+
+Evaluation heartbeats include
+`time_remaining_until_evaluation_finish=<duration|unknown>` and
+`evaluation_eta_confidence=<warming_up|low|medium|high|complete>` in
+human-readable output. `logs/run.jsonl` stores the matching
+`evaluation_elapsed_ms`, `evaluation_remaining_ms`, and
+`evaluation_eta_timestamp` fields for audit tools.
 
 ```bash
 cargo run --release -p barsmith-example -- comb progress \
